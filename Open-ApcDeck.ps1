@@ -462,7 +462,7 @@ $headerPanel.Add_Paint({
         $pillX = [Math]::Max(340, $w - $pillW - 16)
         $pillBg = if ($isOpen) { [Drawing.Color]::FromArgb(20, 83, 45) } else { [Drawing.Color]::FromArgb(127, 29, 29) }
         $pillDot = if ($isOpen) { $cGreenGlow } else { $cRedGlow }
-        $pillTxt = if ($isOpen) { 'MIDI IN / LED OUT ONLINE' } else { 'MIDI OFFLINE (CLICK REFRESH)' }
+        $pillTxt = if ($isOpen -and [GoodCube.ApcDeck.NativeBridge]::HasMidiOut) { 'MIDI IN / LED OUT ONLINE' } elseif ($isOpen) { 'INPUT ONLINE / LED OFFLINE' } else { 'MIDI OFFLINE (CLICK REFRESH)' }
         $pBrush = [Drawing.SolidBrush]::new($pillBg)
         $dBrush = [Drawing.SolidBrush]::new($pillDot)
         $g.FillRectangle($pBrush, $pillX, 12, $pillW, 26)
@@ -1411,7 +1411,7 @@ function Set-StatusBanner([string]$eventText) {
     if ($PSBoundParameters.ContainsKey('eventText')) { $script:LastStatusEvent = $eventText }
     if ($eventText -match '^(Could not save mapping:|Test failed:|Device refresh failed:|Observation failed:|App volume failed:|Recovered from runtime event:|Applied |\[TEST |Refreshed audio/|Reverted |Reconnected |Reset entire |Balanced |\[ZERO OUT\])') { Record-StatusEvent $eventText }
     $isOpen = [GoodCube.ApcDeck.NativeBridge]::IsOpen
-    $midiState = if ($isOpen) { 'ONLINE (IN + LED OUT)' } else { 'OFFLINE' }
+    $midiState = if ($isOpen -and [GoodCube.ApcDeck.NativeBridge]::HasMidiOut) { 'ONLINE (IN + LED OUT)' } elseif ($isOpen) { 'INPUT ONLINE / LED OFFLINE' } else { 'OFFLINE' }
     $attention = if ($script:RecoveryAttention) { "$script:RecoveryAttention to review · F9  |  " } else { '' }
     $text = "MIDI: $midiState  |  Speaker: $($script:CachedSpeakerSummary)  |  Comms mic: $($script:CachedMicSummary)`r`n${attention}Event: $(Format-CompactText $script:LastStatusEvent 135)"
     if ($statusBox.Text -cne $text) { $statusBox.Text = $text }
@@ -1997,7 +1997,7 @@ $midiTimer.Add_Tick({
         $lastBanner = $null
 
         $latestCc = @{}
-        while ([GoodCube.ApcDeck.NativeBridge]::EventQueue.TryDequeue([ref]$ev)) {
+        for ($i = 0; $i -lt 64 -and [GoodCube.ApcDeck.NativeBridge]::EventQueue.TryTake([ref]$ev); $i++) {
             if ($ev.Command -eq 0xB0 -and $ev.Data1 -ge 48 -and $ev.Data1 -le 55) {
                 $latestCc[$ev.Data1] = $ev
             } elseif ($ev.Command -eq 0x90 -and $ev.Data2 -gt 0) {
@@ -2125,6 +2125,9 @@ $syncTimer.Add_Tick({
             return
         }
         $reconnected = $false
+        if (-not $OfflinePreview -and [GoodCube.ApcDeck.NativeBridge]::IsOpen -and [GoodCube.ApcDeck.NativeBridge]::FindMidiInIndex('APC Key 25') -lt 0) {
+            [GoodCube.ApcDeck.NativeBridge]::CloseDevice()
+        }
         if (-not $OfflinePreview -and -not [GoodCube.ApcDeck.NativeBridge]::IsOpen) {
             $res = [GoodCube.ApcDeck.NativeBridge]::OpenDevice('APC Key 25')
             if ($res -eq 'OK') {

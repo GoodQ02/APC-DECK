@@ -4,6 +4,15 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ApcDeck.psm1') -Force -DisableNameChecking
 
 $profileMap = Load-ApcProfile
+# A blocked UI must leave the WinMM callback non-blocking and memory bounded.
+$queue = [GoodCube.ApcDeck.NativeBridge]::EventQueue
+$event = [GoodCube.ApcDeck.MidiEventRecord]::new()
+if ($queue.BoundedCapacity -ne 512) { throw 'Unexpected MIDI backlog capacity.' }
+for ($i = 0; $i -lt 512; $i++) {
+    if (-not $queue.TryAdd($event)) { throw 'MIDI queue rejected an event below its limit.' }
+}
+if ($queue.TryAdd($event)) { throw 'MIDI queue exceeded its bound.' }
+while ($queue.TryTake([ref]$event)) { }
 if ($profileMap.Count -ne 90) {
     throw "Expected 90 controls in default APC Key 25 profile, got $($profileMap.Count)."
 }

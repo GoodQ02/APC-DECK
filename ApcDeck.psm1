@@ -271,7 +271,9 @@ namespace GoodCube.ApcDeck {
         private static IntPtr _hMidiIn = IntPtr.Zero;
         private static IntPtr _hMidiOut = IntPtr.Zero;
         private static MidiInProc _callbackDelegate = new MidiInProc(OnMidiIn);
-        public static readonly ConcurrentQueue<MidiEventRecord> EventQueue = new ConcurrentQueue<MidiEventRecord>();
+        public static readonly BlockingCollection<MidiEventRecord> EventQueue = new BlockingCollection<MidiEventRecord>(512);
+        private static System.Threading.Tasks.Task<string> openAttempt;
+        private static System.Threading.Tasks.Task closeAttempt;
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
@@ -330,8 +332,8 @@ namespace GoodCube.ApcDeck {
             int ch = status & 0x0F;
             int d1 = (int)((raw >> 8) & 0xFF);
             int d2 = (int)((raw >> 16) & 0xFF);
-            if (cmd == 0x80 || cmd == 0x90 || cmd == 0xB0) {
-                EventQueue.Enqueue(new MidiEventRecord {
+            if ((cmd == 0x90 && d2 > 0) || (cmd == 0xB0 && d1 >= 48 && d1 <= 55)) {
+                EventQueue.TryAdd(new MidiEventRecord {
                     Status = status,
                     Command = cmd,
                     Channel = ch,
@@ -377,30 +379,41 @@ namespace GoodCube.ApcDeck {
         }
 
         public static string OpenDevice(string namePattern) {
-            CloseDevice();
-            string result = "OK";
-            var task = System.Threading.Tasks.Task.Run(() => {
-                int inIdx = FindMidiInIndex(namePattern);
-                if (inIdx < 0) {
-                    result = "MIDI Input device matching '" + namePattern + "' not found.";
-                    return;
-                }
-                uint rcIn = midiInOpen(out _hMidiIn, (uint)inIdx, _callbackDelegate, IntPtr.Zero, CALLBACK_FUNCTION);
-                if (rcIn != 0) {
-                    _hMidiIn = IntPtr.Zero;
-                    result = "midiInOpen failed with code " + rcIn + " (check if another app holds exclusive MIDI access).";
-                    return;
-                }
-                midiInStart(_hMidiIn);
+            // The UI calls this during startup and its five-second retry. A slow driver
+            // must finish the same attempt before another thread touches the handles.
+            if (closeAttempt != null && !closeAttempt.IsCompleted) return "Waiting for the MIDI driver to close.";
+            if (openAttempt == null && IsOpen) return "OK";
+            if (openAttempt == null)
+                openAttempt = System.Threading.Tasks.Task.Run(() => OpenPorts(namePattern));
+            try {
+                if (!openAttempt.Wait(1500)) return "Waiting for the MIDI driver.";
+                string result = openAttempt.Result;
+                openAttempt = null;
+                return result;
+            } catch (AggregateException error) {
+                openAttempt = null;
+                return "MIDI driver error: " + error.GetBaseException().Message;
+            }
+        }
 
-                int outIdx = FindMidiOutIndex(namePattern);
-                if (outIdx >= 0) {
-                    uint rcOut = midiOutOpen(out _hMidiOut, (uint)outIdx, IntPtr.Zero, IntPtr.Zero, 0);
-                    if (rcOut != 0) _hMidiOut = IntPtr.Zero;
-                }
-            });
-            task.Wait(1500);
-            return result;
+        private static string OpenPorts(string namePattern) {
+            int inIdx = FindMidiInIndex(namePattern);
+            if (inIdx < 0) return "MIDI input '" + namePattern + "' not found.";
+            IntPtr input;
+            uint rc = midiInOpen(out input, (uint)inIdx, _callbackDelegate, IntPtr.Zero, CALLBACK_FUNCTION);
+            if (rc != 0) return "midiInOpen failed with code " + rc + ".";
+            rc = midiInStart(input);
+            if (rc != 0) {
+                midiInClose(input);
+                return "midiInStart failed with code " + rc + ".";
+            }
+            int outIdx = FindMidiOutIndex(namePattern);
+            IntPtr output = IntPtr.Zero;
+            if (outIdx >= 0 && midiOutOpen(out output, (uint)outIdx, IntPtr.Zero, IntPtr.Zero, 0) != 0)
+                output = IntPtr.Zero;
+            System.Threading.Interlocked.Exchange(ref _hMidiOut, output);
+            System.Threading.Interlocked.Exchange(ref _hMidiIn, input);
+            return "OK";
         }
 
         public static void SendPadLed(int note, int velocity, int channel = 0) {
@@ -417,11 +430,15 @@ namespace GoodCube.ApcDeck {
         }
 
         public static void CloseDevice() {
-            IntPtr hIn = _hMidiIn;
-            IntPtr hOut = _hMidiOut;
-            _hMidiIn = IntPtr.Zero;
-            _hMidiOut = IntPtr.Zero;
-            var task = System.Threading.Tasks.Task.Run(() => {
+            if (closeAttempt != null && !closeAttempt.IsCompleted) return;
+            var opening = openAttempt;
+            openAttempt = null;
+            closeAttempt = System.Threading.Tasks.Task.Run(() => {
+                if (opening != null) {
+                    try { opening.GetAwaiter().GetResult(); } catch (Exception) { /* Release any opened ports. */ }
+                }
+                IntPtr hIn = System.Threading.Interlocked.Exchange(ref _hMidiIn, IntPtr.Zero);
+                IntPtr hOut = System.Threading.Interlocked.Exchange(ref _hMidiOut, IntPtr.Zero);
                 if (hIn != IntPtr.Zero) {
                     try {
                         midiInStop(hIn);
@@ -434,10 +451,10 @@ namespace GoodCube.ApcDeck {
                         midiOutClose(hOut);
                     } catch { }
                 }
+                MidiEventRecord stale;
+                while (EventQueue.TryTake(out stale)) { }
             });
-            task.Wait(600);
-            MidiEventRecord dummy;
-            while (EventQueue.TryDequeue(out dummy)) { }
+            closeAttempt.Wait(600);
         }
 
         public static void SetDefaultAudioEndpoint(string deviceId) {

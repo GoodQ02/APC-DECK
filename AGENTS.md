@@ -53,7 +53,7 @@ All five engineering passes (initial build, Windows 11 terminal interception fix
    - Surface pads, scene/track buttons, and rotary knobs must remain `GoodCube.ApcDeck.SurfaceTile` (`: Control` with `OptimizedDoubleBuffer`), not `System.Windows.Forms.Button` (`ButtonBase` runs expensive `uxtheme.dll` hover animation timers).
    - Keep GDI+ `Font` and `StringFormat` objects pre-allocated at script scope (`$script:FPadTiny`, `$script:FKnobLbl`, etc.); never instantiate `Font` inside `Paint` callbacks.
 3. **Safe WinMM Shutdown Order (`CloseDevice`)**:
-   - Do **not** call `midiInReset` or `midiInClose` synchronously from the STA UI thread during shutdown—`winmm.dll` waits on its callback thread lock and deadlocks STA exit. `NativeBridge.CloseDevice()` sets `Closing = true`, clears hardware LEDs via `midiOutShortMsg`, and closes `hMidiOut`, allowing the OS to reclaim `hMidiIn` on process exit.
+   - The form clears the pad LEDs on exit. Keep WinMM stop, reset and close on the worker thread. The UI waits up to 600 ms for shutdown. A reopen waits for the previous close to finish, and retries share a single pending open.
 4. **Desktop & Foreground Placement (`WinSta0\Default` on `\\.\DISPLAY1`)**:
    - Keep `AutoScaleMode = 'None'` and explicit primary monitor centering (`[Windows.Forms.Screen]::PrimaryScreen.WorkingArea`) in `$form.Add_Load` so multi-monitor coordinates (`DISPLAY2` at negative `X=-1920`) never push the window off-screen.
    - When launching `APC-DECK` from a sandboxed agent command session (`WinSta0\exebox-*`) and wanting the window to persist after the tool call finishes, spawn it via `explorer.exe` on `WinSta0\Default`:
