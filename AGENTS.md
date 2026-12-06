@@ -39,7 +39,7 @@ All five engineering passes (initial build, Windows 11 terminal interception fix
 | `C:\Tools\bin\apc-deck.vbs` | Pure windowless GUI launcher (`WScript.Shell.Run ..., 0, False`) that spawns `pwsh.exe` without triggering Windows 11 `wt.exe` terminal tab interception. |
 | `C:\Tools\bin\apc-deck.cmd` | CLI shim on `PATH`: launches `wscript.exe C:\Tools\bin\apc-deck.vbs` for GUI/Tray modes and runs `pwsh.exe` directly for CLI output modes (`-Mode Snapshot`, `-Mode Stop`, `-Mode ResetDefaults`, `-SmokeTestUi`). |
 | `C:\Users\jdben\Desktop\APC-DECK.lnk` | User Desktop shortcut targeting `C:\Windows\System32\wscript.exe "C:\Tools\bin\apc-deck.vbs"` with `assets\apc-deck.ico`. |
-| `%APPDATA%\GoodCube\ApcMidiDeck\apc-key25-profile.json` | User-persisted 90-control mapping and custom LED/key color profile (auto-upgraded from legacy 87-control profiles on load). |
+| `%LOCALAPPDATA%\GoodCube\ApcMidiDeck\profile.json` | User-persisted 90-control mapping and custom LED/key color profile (auto-upgraded from legacy 87-control profiles on load). |
 
 ---
 

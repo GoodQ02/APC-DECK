@@ -42,11 +42,21 @@ Assert-Ui ((Get-PadPresentation $mapping @($endpoint,$second) @()).Status -eq 'B
 
 # Test the real changed-pad cache with LED colors pinned identical in both states.
 $script:ProfileMap=@{}; foreach ($m in New-DefaultApcProfile) { $script:ProfileMap[$m.ControlId]=$m }
-$script:FixtureSnapshot = @(foreach ($name in @('COMMAND_CENTER','VOICE_CUBE','PS5_HEADPHONES','M-AUDIO-AUX','META_VR','CMD_MIC','PS5_MIC')) {
-    [pscustomobject]@{ID=$name; FriendlyName=$name; Flow=$(if ($name -match 'MIC') {'Capture'} else {'Render'}); State='Active'; IsDefault=($name -in @('COMMAND_CENTER','CMD_MIC')); VolumePct=50; Muted=$false}
+$script:FixtureSnapshot = @(foreach ($name in @('Fixture speaker A','Fixture speaker B','PS5_HEADPHONES','M-AUDIO-AUX','META_VR','CMD_MIC','PS5_MIC')) {
+    [pscustomobject]@{ID=$name; FriendlyName=$name; Flow=$(if ($name -match 'MIC') {'Capture'} else {'Render'}); State='Active'; IsDefault=($name -in @('Fixture speaker A','CMD_MIC')); VolumePct=50; Muted=$false}
 })
+$script:ProfileMap['Knob_49'].ActionType='VolumeDevice'
+$script:ProfileMap['Knob_49'].Target='Fixture speaker A'
+$script:ProfileMap['Pad_32'].ActionType='SetDefaultDevice'
+$script:ProfileMap['Pad_32'].Target='Fixture speaker A'
+$script:ProfileMap['Pad_39'].ActionType='SwapDevices'
+$script:ProfileMap['Pad_39'].Target='Fixture speaker A'
+$script:ProfileMap['Pad_39'].SecondaryTarget='Fixture speaker B'
 $script:AudioSnapshot=$script:FixtureSnapshot
+Update-ObservedControls
 $script:BtSnapshot=@()
+$script:ProfileMap['Pad_25'].ActionType='MuteToggle'
+$script:ProfileMap['Pad_25'].Target='Fixture speaker A'
 $script:ProfileMap['Pad_25'].LedColor='Red'; $script:ProfileMap['Pad_25'].OffLedColor='Red'
 $null = Update-PadVelocitiesCache
 $velocityBefore=$script:PadVelocities['Pad_25']

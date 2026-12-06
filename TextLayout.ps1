@@ -67,26 +67,38 @@ function Resize-ReadableInspector {
             if ($ctrl -is [Windows.Forms.CheckBox]) { $ctrl.Height = Get-InspectorTextHeight $ctrl ($width - 24) }
             elseif ($ctrl -is [Windows.Forms.Label]) { $ctrl.Height = Get-InspectorTextHeight $ctrl $width }
         }
-        $headerHeight = 8
-        foreach ($ctrl in $inspHeader.Controls) {
-            $ctrl.Width = [math]::Max(100, $inspHeader.ClientSize.Width - 4)
-            # Stable two-line context avoids relayout on every hardware selection.
-            $ctrl.Height = $ctrl.Font.Height * $(if ($script:CompactWindow) { 1 } else { 2 }) + 4
-            $headerHeight += $ctrl.Height + $ctrl.Margin.Vertical
-        }
-        $inspectorLayout.RowStyles[0].Height = $headerHeight
         $swatchWidth = [math]::Max(24, [int][math]::Floor(($width - 24) / 4))
         $swatchPanel.Height = $form.Font.Height + 16
         foreach ($swatch in $swatchPanel.Controls) { $swatch.Width = $swatchWidth; $swatch.Height = $swatchPanel.Height - 4 }
         $rowHeights = @([math]::Max(26, $lblDraftState.Font.Height * 2 + 6), [math]::Max(36, $btnSave.Font.Height + 14), [math]::Max(36, $btnTest.Font.Height * 2 + 12), [math]::Max(28, $btnMore.Font.Height + 12))
-        if ($script:CompactWindow) { $rowHeights[0]=[math]::Max(28,$btnMore.Font.Height+12); $rowHeights[3]=0 }
+        if ($script:CompactWindow) {
+            $rowHeights[0]=[math]::Max(28,$btnMore.Font.Height+12)
+            $rowHeights[3]=0
+            $testWidth = $inspectorFooter.ClientSize.Width - $btnTest.Margin.Horizontal - 10
+            $longestTest = [Windows.Forms.TextRenderer]::MeasureText('Test saved at 50% volume', $btnTest.Font)
+            if ($script:TextScale -ge 1.5 -and $longestTest.Width -le $testWidth) {
+                $rowHeights[2] = $btnTest.Font.Height + 14
+            }
+        }
         for ($i=0; $i -lt 4; $i++) { $inspectorFooter.RowStyles[$i].Height = $rowHeights[$i] }
         $inspectorLayout.RowStyles[2].Height = ($rowHeights | Measure-Object -Sum).Sum + 12
+        $twoLineHeight = 8
+        foreach ($ctrl in $inspHeader.Controls) { $twoLineHeight += 2 * $ctrl.Font.Height + 4 + $ctrl.Margin.Vertical }
+        $available = $inspectorLayout.ClientSize.Height - $inspectorLayout.RowStyles[2].Height
+        $lines = if ($script:CompactWindow -or $available - $twoLineHeight -lt 100) { 1 } else { 2 }
+        $headerHeight = 8
+        foreach ($ctrl in $inspHeader.Controls) {
+            $ctrl.Width = [math]::Max(100, $inspHeader.ClientSize.Width - 4)
+            $ctrl.Height = $ctrl.Font.Height * $lines + 4
+            $headerHeight += $ctrl.Height + $ctrl.Margin.Vertical
+        }
+        $inspectorLayout.RowStyles[0].Height = $headerHeight
         foreach ($combo in @($cmbAction,$cmbTarget1,$cmbTarget2,$cmbLed,$cmbOffLed)) {
             $combo.DropDownWidth = [math]::Max($combo.Width, [math]::Min(700, [int](440 * $script:TextScale)))
         }
     } finally {
         $inspHeader.ResumeLayout($true); $inspFlow.ResumeLayout($true)
+        $inspectorLayout.PerformLayout()
         $script:TextLayoutBusy = $false
     }
 }

@@ -179,8 +179,16 @@ namespace GoodCube.ApcDeck {
 if ($OfflinePreview) {
     # Isolated renderer/interaction tests: no profile writes, MIDI ownership, or audio mutations.
     function Get-AudioEndpointsSnapshot {
-        foreach ($name in @('COMMAND_CENTER','VOICE_CUBE','PS5_HEADPHONES','M-AUDIO-AUX','META_VR','CMD_MIC','PS5_MIC')) {
-            [pscustomobject]@{ ID=$name; FriendlyName=$name; Flow=$(if ($name -match 'MIC') { 'Capture' } else { 'Render' }); State='Active'; IsDefault=($name -in @('COMMAND_CENTER','CMD_MIC')); VolumePct=50; Muted=$false }
+        foreach ($pair in @(
+            @('Render', 'Marshall_Action-3 (Realtek(R) Audio)'),
+            @('Render', 'Woojer_Vest-WJRV3101 (Realtek(R) Audio)'),
+            @('Render', 'LOGI_Zone-Vibe-100 (Zone Vibe Wireless)'),
+            @('Render', 'Toppings_DX3-Pro+ (Realtek(R) Audio)'),
+            @('Capture', 'M-Audio_Producer-3 (Producer USB)'),
+            @('Capture', 'LOGI_Zone-Vibe-100 (Zone Vibe Wireless)')
+        )) {
+            $flow, $name = $pair
+            [pscustomobject]@{ ID="$flow/$name"; FriendlyName=$name; Flow=$flow; State='Active'; IsDefault=($name -like 'Marshall*' -or $name -like 'M-Audio*'); VolumePct=50; Muted=$false }
         }
     }
     function Get-PairedBluetoothDevices { param($AudioSnapshot) @() }
@@ -571,6 +579,9 @@ $padPaintHandler = {
         $borderPen = [Drawing.Pen]::new($(if ($sel) { $palette.SelectedBorder } else { $palette.Border }), $(if ($sel) { 2.5 } else { 1.0 }))
         $g.DrawRectangle($borderPen, 2, 2, $w - 5, $h - 5)
 
+        $padBrush.Dispose(); $glowBrush.Dispose(); $borderPen.Dispose()
+        if ($m.ActionType -eq 'None' -and -not $m.Label) { return }
+
         # Fit whole text lines using actual font/DPI metrics; never squeeze a status into the name.
         $font = Get-SurfaceFont $g $(if ($w -ge 72) { 'FPadLabel' } else { 'FPadMain' }) ($w - 10) ([int](($h - 13) / 2)) 'MUTE'
         $statusFont = Get-SurfaceFont $g 'FPadStatus' ($w - 8) ([int](($h - 14) / 4)) 'Default'
@@ -584,7 +595,7 @@ $padPaintHandler = {
         $g.DrawString($label, $font, $labelBrush, [Drawing.RectangleF]::new(5, 8, $w - 10, [Math]::Max(14, $labelHeight)), $script:SfPadLabel)
         if ($showStatus) { $g.DrawString($presentation.Status, $statusFont, $statusBrush, [Drawing.RectangleF]::new(4, $h - $statusHeight - 4, $w - 8, $statusHeight), $script:SfCenter) }
 
-        $padBrush.Dispose(); $glowBrush.Dispose(); $borderPen.Dispose(); $labelBrush.Dispose(); $statusBrush.Dispose()
+        $labelBrush.Dispose(); $statusBrush.Dispose()
     } catch { }
 }
 
@@ -1275,15 +1286,15 @@ $lblAction = Add-InspectorLabel 'Action'
 $cmbAction = [Windows.Forms.ComboBox]::new()
 $cmbAction.DropDownStyle = 'DropDownList'
 $script:ActionNames = @{
-    None='No action'; VolumeMasterOut='Main output volume'; VolumeDefaultMic='Default microphone volume'
+    None='No action'; VolumeMasterOut='Windows default output volume'; VolumeDefaultMic='Windows communications mic volume'
     VolumeDevice='Device volume'; VolumeApp='Application volume'; SetDefaultDevice='Set default device'
     SwapDevices='Swap two devices'; MuteToggle='Toggle mute'; EndpointEnableToggle='Enable / disable device'
     BalanceAll='Balance all audio'; BluetoothConnect='Connect Bluetooth'; Hotkey='Keyboard shortcut'
-    MediaKey='Media control'; SystemCommand='System command'
+    MediaKey='Media control'; SystemCommand='System command'; PeripheralCenter='Peripheral Center'
 }
 $cmbAction.FormattingEnabled = $true
 $cmbAction.Add_Format({ param($sender, $e) if ($script:ActionNames.ContainsKey([string]$e.ListItem)) { $e.Value = $script:ActionNames[[string]$e.ListItem] } })
-[void]$cmbAction.Items.AddRange(@('None','VolumeMasterOut','VolumeDefaultMic','VolumeDevice','VolumeApp','SetDefaultDevice','SwapDevices','MuteToggle','EndpointEnableToggle','BalanceAll','BluetoothConnect','Hotkey','MediaKey','SystemCommand'))
+[void]$cmbAction.Items.AddRange(@('None','VolumeMasterOut','VolumeDefaultMic','VolumeDevice','VolumeApp','SetDefaultDevice','SwapDevices','MuteToggle','EndpointEnableToggle','BalanceAll','BluetoothConnect','Hotkey','MediaKey','SystemCommand','PeripheralCenter'))
 $inspFlow.Controls.Add($cmbAction)
 $lblTarget1 = Add-InspectorLabel 'Target'
 $cmbTarget1 = [Windows.Forms.ComboBox]::new()
@@ -1402,7 +1413,7 @@ function Set-StatusBanner([string]$eventText) {
     $isOpen = [GoodCube.ApcDeck.NativeBridge]::IsOpen
     $midiState = if ($isOpen) { 'ONLINE (IN + LED OUT)' } else { 'OFFLINE' }
     $attention = if ($script:RecoveryAttention) { "$script:RecoveryAttention to review · F9  |  " } else { '' }
-    $text = "MIDI: $midiState  |  Speaker: $($script:CachedSpeakerSummary)  |  Mic: $($script:CachedMicSummary)`r`n${attention}Event: $(Format-CompactText $script:LastStatusEvent 135)"
+    $text = "MIDI: $midiState  |  Speaker: $($script:CachedSpeakerSummary)  |  Comms mic: $($script:CachedMicSummary)`r`n${attention}Event: $(Format-CompactText $script:LastStatusEvent 135)"
     if ($statusBox.Text -cne $text) { $statusBox.Text = $text }
     if ($isOpen -ne $script:LastMidiOpenState) {
         $script:LastMidiOpenState = $isOpen
@@ -1431,28 +1442,24 @@ function Validate-InspectorInput {
             $lblValidation.Text = "⚠ Enter chord like Alt+Q, Win+H, Ctrl+Shift+M, or F13"
             $lblValidation.ForeColor = $cAmberGlow
         }
+    } elseif ($act -eq 'PeripheralCenter') {
+        $lblValidation.Text = 'Choose a HUD command. Peripheral Center handles routing and device availability.'
+        $lblValidation.ForeColor = $lblTarget1.ForeColor
     } elseif ($act -eq 'VolumeApp') {
         $lblValidation.Text = 'App sessions across active outputs. Each session catches its own volume; F8 reads details.'
         $lblValidation.ForeColor = if ($script:UiHighContrast) { [Drawing.SystemColors]::WindowText } else { [Drawing.Color]::FromArgb(148,163,184) }
     } elseif ($act -in @('VolumeDevice','SetDefaultDevice','SwapDevices','MuteToggle','EndpointEnableToggle')) {
         if ($t1 -in @('@DefaultRender', '@DefaultCapture')) {
-            $lblValidation.Text = "✓ Dynamic default endpoint ($t1)"
+            $role = if ($t1 -eq '@DefaultCapture') { 'Windows communications microphone' } else { 'Windows multimedia output' }
+            $lblValidation.Text = "✓ $role ($t1)"
             $lblValidation.ForeColor = $cGreenGlow
             return
         }
         # Fast in-memory snapshot match (0.01ms instead of 800ms COM enumeration)
-        $matchedEp = $null
-        if (-not [string]::IsNullOrWhiteSpace($t1)) {
-            foreach ($ep in $script:AudioSnapshot) {
-                if ($ep.ID -ieq $t1 -or $ep.FriendlyName -ieq $t1 -or $ep.FriendlyName.IndexOf($t1, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                    $matchedEp = $ep
-                    if ($ep.State -eq 'Active') { break }
-                }
-            }
-        }
+        $matchedEp = Find-ApcSnapshotEndpoint $t1 $script:AudioSnapshot
         if ($matchedEp) {
             $stateTag = if ($matchedEp.State -ne 'Active') { " [$($matchedEp.State)]" } else { '' }
-            $lblValidation.Text = "✓ Matched: $(Format-CompactText $matchedEp.FriendlyName 28)$stateTag"
+            $lblValidation.Text = "✓ $($matchedEp.Flow): $(Format-CompactText $matchedEp.FriendlyName 28)$stateTag"
             $lblValidation.ForeColor = if ($matchedEp.State -eq 'Active') { $cGreenGlow } else { $cAmberGlow }
         } else {
             $lblValidation.Text = "⚠ No local endpoint matching '$t1'"
@@ -1488,15 +1495,24 @@ function Populate-TargetDropdowns([string]$actionType) {
     $script:SuppressInspectorEvents = $true
     try {
         $audioNames = [Collections.Generic.List[object]]::new()
-        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($name in @('@DefaultRender','@DefaultCapture') + @(foreach ($endpoint in $script:AudioSnapshot) { $endpoint.FriendlyName })) {
-            if ($seen.Add($name)) { $audioNames.Add($name) }
+        $audioNames.Add('@DefaultRender')
+        $audioNames.Add('@DefaultCapture')
+        $counts = @{}
+        foreach ($endpoint in $script:AudioSnapshot) {
+            $name = "[$($endpoint.Flow)] $($endpoint.FriendlyName)"
+            $counts[$name] = 1 + [int]$counts[$name]
+        }
+        foreach ($endpoint in $script:AudioSnapshot) {
+            $name = "[$($endpoint.Flow)] $($endpoint.FriendlyName)"
+            if ($counts[$name] -gt 1) { $name = "[$($endpoint.Flow)] $($endpoint.ID)" }
+            $audioNames.Add($name)
         }
         $choices = @(switch ($actionType) {
             { $_ -in @('VolumeDevice','SetDefaultDevice','SwapDevices','MuteToggle','EndpointEnableToggle') } { $audioNames.ToArray() }
             'VolumeMasterOut'  { '@DefaultRender' }
             'VolumeDefaultMic' { '@DefaultCapture' }
-            'VolumeApp' { 'chrome','msedge','Spotify','Speechify','Discord','vlc' }
+            'VolumeApp' { 'chrome','msedge','Spotify','Speechify','Discord','vlc','chiaki' }
+            'PeripheralCenter' { Get-PeripheralCenterCommands }
             'BluetoothConnect' {
                 $btSeen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
                 foreach ($name in @($script:BtSnapshot | ForEach-Object Name) + @('RB Meta 00YS','RB Meta 01JY','Joes iPhone')) {
@@ -1614,6 +1630,7 @@ function Get-InspectorError($mapping) {
         return 'Enter a target before applying or testing.'
     }
     if ($mapping.ActionType -eq 'SwapDevices' -and [string]::IsNullOrWhiteSpace($mapping.SecondaryTarget)) { return 'Choose the second device for this swap.' }
+    if ($mapping.ActionType -eq 'PeripheralCenter' -and $mapping.Target -cnotin (Get-PeripheralCenterCommands)) { return 'Select a Peripheral Center command from the list.' }
     if ($mapping.ActionType -eq 'Hotkey' -and -not (Parse-HotkeyChord $mapping.Target)) { return 'Enter a valid shortcut, for example Ctrl+Shift+M.' }
     return ''
 }
@@ -1662,6 +1679,7 @@ function Update-InspectorFields {
         'SystemCommand' { 'Command' }
         'VolumeApp' { 'Application process name' }
         'MediaKey' { 'Media action' }
+        'PeripheralCenter' { 'HUD command' }
         default { 'Device' }
     }
     $lblLed.Text = if ($hasLed) { 'Active LED color' } else { 'Key / button color' }

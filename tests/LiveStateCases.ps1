@@ -10,7 +10,7 @@ function Get-AudioEndpointsSnapshot {
 $script:ProfileMap['Knob_48'].ActionType = 'VolumeMasterOut'
 $script:ProfileMap['Knob_48'].Target = '@DefaultRender'
 $script:ProfileMap['Knob_49'].ActionType = 'VolumeDevice'
-$script:ProfileMap['Knob_49'].Target = 'COMMAND_CENTER'
+$script:ProfileMap['Knob_49'].Target = 'Marshall_Action-3'
 $script:AudioSnapshot = $script:FixtureSnapshot
 Update-ObservedControls
 $chkEditOnly.Checked = $false
@@ -48,7 +48,7 @@ $script:FixtureSnapshot[1].IsDefault = $true
 $script:FixtureSnapshot[1].VolumePct = 65
 $script:KnobPickedUp['Knob_48'] = $true
 Invoke-FixtureTick
-Assert-Ui ($script:KnobStates['Knob_48'].EndpointId -eq 'VOICE_CUBE' -and -not $script:KnobPickedUp['Knob_48']) 'Default endpoint switch retained old pickup ownership.'
+Assert-Ui ($script:KnobStates['Knob_48'].EndpointId -eq 'Render/Woojer_Vest-WJRV3101 (Realtek(R) Audio)' -and -not $script:KnobPickedUp['Knob_48']) 'Default endpoint switch retained old pickup ownership.'
 $script:FixtureSnapshot[0].State = 'Unplugged'
 $script:FixtureSnapshot[0].VolumePct = $null
 Invoke-FixtureTick

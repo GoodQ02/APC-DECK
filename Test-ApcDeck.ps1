@@ -39,12 +39,31 @@ if (-not $chord3 -or $chord3.Modifiers.Count -ne 0 -or $chord3.MainKey -ne 0x7C)
     throw 'F13 hotkey parse failed.'
 }
 
-# 3. Verify LED rules against deterministic defaults, independent of user mappings/colors.
-$ledFixtureMap = @{}
-foreach ($mapping in (New-DefaultApcProfile)) { $ledFixtureMap[$mapping.ControlId] = $mapping }
+# Reset must restore the daily controls, with no accidental global gain assignment.
+$defaults = @(New-DefaultApcProfile)
+$expectedPads = @{
+    Pad_32='PeripheralCenter|G560'; Pad_33='PeripheralCenter|Logi'; Pad_34='PeripheralCenter|Naim'; Pad_39='PeripheralCenter|Loadout'
+    Pad_24='MediaKey|VolumeDown'; Pad_25='MediaKey|VolumeMute'; Pad_26='MediaKey|VolumeUp'; Pad_31='PeripheralCenter|MicMute'
+}
+foreach ($pad in $defaults | Where-Object ControlKind -eq 'Pad') {
+    if ($expectedPads.ContainsKey($pad.ControlId)) {
+        if ("$($pad.ActionType)|$($pad.Target)" -ne $expectedPads[$pad.ControlId]) { throw "Incorrect daily pad $($pad.ControlId)" }
+    } elseif ($pad.ActionType -ne 'None' -or $pad.LedColor -ne 'Off') { throw "Unexpected active pad $($pad.ControlId)" }
+}
+if ($defaults.Count -ne 90 -or @($defaults | Where-Object ActionType -eq 'BalanceAll').Count) { throw 'Unsafe factory layout.' }
+
+# LED behavior is independent of the current eight-pad layout.
+$ledFixtureMap = @{
+    Pad_32 = [pscustomobject]@{ActionType='SetDefaultDevice';Target='dev1'}
+    Pad_33 = [pscustomobject]@{ActionType='SetDefaultDevice';Target='dev2'}
+    Pad_26 = [pscustomobject]@{ActionType='MuteToggle';Target='dev2'}
+    Pad_20 = [pscustomobject]@{ActionType='EndpointEnableToggle';Target='dev3'}
+    Pad_8 = [pscustomobject]@{ActionType='BluetoothConnect';Target='bt1'}
+    Pad_9 = [pscustomobject]@{ActionType='BluetoothConnect';Target='bt2'}
+}
 $fakeAudio = @(
-    [pscustomobject]@{ ID='dev1'; FriendlyName='COMMAND_CENTER (Realtek)'; Flow='Render'; State='Active'; IsDefault=$true; VolumePct=75; Muted=$false },
-    [pscustomobject]@{ ID='dev2'; FriendlyName='VOICE_CUBE (Realtek)'; Flow='Render'; State='Active'; IsDefault=$false; VolumePct=65; Muted=$true },
+    [pscustomobject]@{ ID='dev1'; FriendlyName='Fixture speaker A (Realtek)'; Flow='Render'; State='Active'; IsDefault=$true; VolumePct=75; Muted=$false },
+    [pscustomobject]@{ ID='dev2'; FriendlyName='Fixture speaker B (Realtek)'; Flow='Render'; State='Active'; IsDefault=$false; VolumePct=65; Muted=$true },
     [pscustomobject]@{ ID='dev3'; FriendlyName='META_VR (Oculus)'; Flow='Render'; State='Disabled'; IsDefault=$false; VolumePct=$null; Muted=$false }
 )
 $fakeBt = @(
@@ -74,7 +93,7 @@ if ((Get-PadLedVelocity -Mapping $ledFixtureMap['Pad_9'] -AudioSnapshot $fakeAud
 # Custom LED override check (BlinkGreen = 2, BlinkRed = 4, BlinkAmber = 6)
 $customPad = [pscustomobject]@{
     ControlId='Pad_32'; ControlKind='Pad'; Channel=0; Code=32; Label='TEST'
-    ActionType='SetDefaultDevice'; Target='COMMAND_CENTER'; SecondaryTarget=''
+    ActionType='SetDefaultDevice'; Target='Fixture speaker A'; SecondaryTarget=''
     LedColor='BlinkGreen'; OffLedColor='BlinkAmber'
 }
 if ((Get-PadLedVelocity -Mapping $customPad -AudioSnapshot $fakeAudio -BtSnapshot $fakeBt) -ne 2) {
@@ -82,7 +101,7 @@ if ((Get-PadLedVelocity -Mapping $customPad -AudioSnapshot $fakeAudio -BtSnapsho
 }
 $customStandby = [pscustomobject]@{
     ControlId='Pad_33'; ControlKind='Pad'; Channel=0; Code=33; Label='TEST2'
-    ActionType='SetDefaultDevice'; Target='VOICE_CUBE'; SecondaryTarget=''
+    ActionType='SetDefaultDevice'; Target='Fixture speaker B'; SecondaryTarget=''
     LedColor='BlinkGreen'; OffLedColor='BlinkAmber'
 }
 if ((Get-PadLedVelocity -Mapping $customStandby -AudioSnapshot $fakeAudio -BtSnapshot $fakeBt) -ne 6) {
@@ -104,6 +123,19 @@ if ($LASTEXITCODE -ne 0) { throw 'App volume regression test failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Inspector regression test failed.' }
 
 # 4. Verify live snapshot mode
+# The compiled HUD is a native apphost. Exercise its shared sender without posting a window message.
+if (Test-Path (Join-Path (Split-Path $PSScriptRoot) 'peripheral-center\DeckCommands.cs')) {
+    try {
+        Invoke-ApcAction ([pscustomobject]@{ ActionType='PeripheralCenter'; Target='InvalidCommand' })
+        throw 'Unknown HUD command was accepted.'
+    } catch {
+        if ($_.Exception.Message -ne 'Installed Peripheral Center does not support InvalidCommand.') { throw }
+    }
+    foreach ($command in Get-PeripheralCenterCommands) {
+        if (-not [DeckCommands]::Valid($command)) { throw "HUD sender rejected $command." }
+    }
+}
+
 $snapJson = & pwsh.exe -NoLogo -NoProfile -File (Join-Path $PSScriptRoot 'Open-ApcDeck.ps1') -Mode Snapshot
 $snap = $snapJson | ConvertFrom-Json
 if ($snap.ControlCount -ne 90) {

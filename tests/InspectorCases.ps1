@@ -33,6 +33,17 @@ function Save-TestFrame([string]$name) {
     } finally { $bitmap.Dispose() }
 }
 
+# Qualify editor behavior against explicit action fixtures, independently of daily assignments.
+$script:ProfileMap['Knob_49'].ActionType = 'VolumeDevice'
+$script:ProfileMap['Knob_49'].Target = 'Marshall_Action-3'
+$script:ProfileMap['Pad_0'].ActionType = 'Hotkey'
+$script:ProfileMap['Pad_0'].Target = 'Alt+Q'
+$script:ProfileMap['Pad_39'].ActionType = 'SwapDevices'
+$script:ProfileMap['Pad_39'].Target = 'Marshall_Action-3'
+$script:ProfileMap['Pad_39'].SecondaryTarget = 'Woojer_Vest-WJRV3101'
+
+Update-ObservedControls
+
 # Edits belong to a control, independent of selection (including MIDI Learn's selection function).
 Select-ApcControl 'Pad_32'
 $originalLabel = $txtLabel.Text
@@ -42,7 +53,7 @@ Assert-Ui ($script:ProfileMap['Pad_32'].Label -eq $originalLabel) 'Editing mutat
 Select-ApcControl 'Knob_49'
 Assert-Ui ($cmbAction.GetItemText($cmbAction.SelectedItem) -eq 'Device volume') 'Friendly action label changed the underlying action contract.'
 $knobOriginalTarget = $cmbTarget1.Text
-$cmbTarget1.Text = 'VOICE_CUBE'
+$cmbTarget1.Text = 'Woojer_Vest-WJRV3101'
 Select-ApcControl 'Pad_32'
 Assert-Ui ($txtLabel.Text -eq 'Draft A — α') 'Selection discarded draft A.'
 Assert-Ui ($script:Drafts.Count -eq 2) 'Independent drafts were not retained.'
@@ -54,7 +65,7 @@ Select-ApcControl 'Knob_49'
 $savedKnobPct = $script:KnobValues['Knob_49']
 $chkEditOnly.Checked = $true
 $btnTest.PerformClick()
-Assert-Ui ($script:TestAudio.Count -eq 1 -and $script:TestAudio[0].Mapping.Target -eq 'VOICE_CUBE' -and $script:TestAudio[0].MidiValue -eq 64) 'Test did not execute the displayed draft at the stated 50%.'
+Assert-Ui ($script:TestAudio.Count -eq 1 -and $script:TestAudio[0].Mapping.Target -eq 'Woojer_Vest-WJRV3101' -and $script:TestAudio[0].MidiValue -eq 64) 'Test did not execute the displayed draft at the stated 50%.'
 Assert-Ui ($script:TestSaves -eq 0 -and $script:ProfileMap['Knob_49'].Target -eq $knobOriginalTarget) 'Test saved or changed the committed mapping.'
 Assert-Ui ($script:KnobValues['Knob_49'] -eq $savedKnobPct) 'Draft test overwrote the saved target volume display.'
 
@@ -74,13 +85,13 @@ Assert-Ui (-not $btnSave.Enabled -and -not $btnTest.Enabled) 'Knob accepted an u
 $cmbAction.SelectedItem = 'VolumeDevice'
 $cmbTarget1.Text = ''
 Assert-Ui (-not $btnSave.Enabled -and -not $btnTest.Enabled) 'Missing target was accepted.'
-$cmbTarget1.Text = 'VOICE_CUBE'
+$cmbTarget1.Text = 'Woojer_Vest-WJRV3101'
 $script:FailSave = $true
 $btnSave.PerformClick()
 Assert-Ui ($script:Drafts.ContainsKey('Knob_49') -and $script:ProfileMap['Knob_49'].Target -eq $knobOriginalTarget) 'Failed save lost draft or committed it.'
 $script:FailSave = $false
 $btnSave.PerformClick()
-Assert-Ui ($script:TestSaves -eq 1 -and -not $script:Drafts.ContainsKey('Knob_49') -and $script:ProfileMap['Knob_49'].Target -eq 'VOICE_CUBE') 'Apply failed to commit exactly the selected draft.'
+Assert-Ui ($script:TestSaves -eq 1 -and -not $script:Drafts.ContainsKey('Knob_49') -and $script:ProfileMap['Knob_49'].Target -eq 'Woojer_Vest-WJRV3101') 'Apply failed to commit exactly the selected draft.'
 Assert-Ui (-not $btnSave.Enabled -and -not $btnRevert.Enabled) 'Saved state still offers Apply/Revert.'
 
 # Colors and Clear obey the same Apply/Revert contract; non-knob Test also uses draft values.
@@ -150,3 +161,27 @@ Save-TestFrame 'inspector-long-draft.png'
 . (Join-Path $PSScriptRoot 'InteractionFeedbackCases.ps1')
 . (Join-Path $PSScriptRoot 'RecoveryCases.ps1')
 . (Join-Path $PSScriptRoot 'AppVolumeCases.ps1')
+
+$script:AudioSnapshot = @(
+    [pscustomobject]@{ID='headset-out';FriendlyName='Shared headset';Flow='Render';State='Active'},
+    [pscustomobject]@{ID='headset-in';FriendlyName='Shared headset';Flow='Capture';State='Active'}
+)
+Select-ApcControl 'Knob_50'
+foreach ($flow in @('Render','Capture')) {
+    $choice = "[$flow] Shared headset"
+    Assert-Ui ($cmbTarget1.Items.Contains($choice)) "Missing $flow headset choice."
+    $cmbTarget1.SelectedItem = $choice
+    $mapping = Get-InspectorMapping
+    $endpoint = Find-ApcSnapshotEndpoint $mapping.Target $script:AudioSnapshot
+    Assert-Ui ($endpoint.Flow -eq $flow -and $lblValidation.Text -match $flow) "Wrong $flow headset mapping or validation."
+}
+
+Select-ApcControl 'Key_48'
+$cmbAction.SelectedItem='PeripheralCenter'
+Assert-Ui ($cmbTarget1.Items.Contains('Loadout') -and $cmbTarget1.Items.Contains('G560')) 'HUD commands missing from inspector.'
+$cmbTarget1.Text='InvalidCommand'
+Assert-Ui ([bool](Get-InspectorError (Get-InspectorMapping))) 'Inspector accepted an unknown HUD command.'
+$cmbTarget1.Text='Loadout'
+Assert-Ui (-not (Get-InspectorError (Get-InspectorMapping))) 'Inspector rejected a valid HUD command.'
+$btnSave.PerformClick()
+Assert-Ui ($script:ProfileMap['Key_48'].ActionType -eq 'PeripheralCenter' -and $script:ProfileMap['Key_48'].Target -ceq 'Loadout') 'HUD command did not survive Apply.'

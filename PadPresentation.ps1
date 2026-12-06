@@ -1,24 +1,11 @@
 # Screen-only presentation. Never derives device state from a customizable LED color.
-function Find-PadEndpoint([string]$Target, [object[]]$Snapshot) {
-    if (-not $Target) { return $null }
-    $matches = @(foreach ($endpoint in $Snapshot) {
-        $matched = if ($Target -eq '@DefaultRender') { $endpoint.IsDefault -and $endpoint.Flow -eq 'Render' }
-            elseif ($Target -eq '@DefaultCapture') { $endpoint.IsDefault -and $endpoint.Flow -eq 'Capture' }
-            else { $endpoint.ID -ieq $Target -or $endpoint.FriendlyName.IndexOf($Target, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
-        if ($matched) { $endpoint }
-    })
-    $active = $matches | Where-Object State -eq 'Active' | Select-Object -First 1
-    if ($active) { return $active }
-    return $matches | Select-Object -First 1
-}
-
 function Get-PadPresentation($Mapping, [object[]]$AudioSnapshot, [object[]]$BtSnapshot) {
     $title = if ($Mapping -and $Mapping.Label) { [string]$Mapping.Label } else { 'Unassigned' }
     $status = 'Unassigned'; $state = 'Unassigned'; $tone = 'Secondary'; $detail = ''
     if ($Mapping) {
         $action = [string]$Mapping.ActionType
         if ($action -in @('SetDefaultDevice','MuteToggle','EndpointEnableToggle','SwapDevices')) {
-            $ep = Find-PadEndpoint $Mapping.Target $AudioSnapshot
+            $ep = Find-ApcSnapshotEndpoint $Mapping.Target $AudioSnapshot
             if (-not $ep) { $status = 'Missing'; $state = 'Unavailable'; $tone = 'Warning' }
             elseif ($ep.State -ne 'Active') {
                 $state = switch ($ep.State) { 'Disabled' { 'Disabled' } 'Unplugged' { 'Disconnected' } default { 'Unavailable' } }
@@ -37,7 +24,7 @@ function Get-PadPresentation($Mapping, [object[]]$AudioSnapshot, [object[]]$BtSn
                     }
                     'EndpointEnableToggle' { $status = 'Enabled'; $state = 'Enabled'; $tone = 'Positive' }
                     'SwapDevices' {
-                        $second = Find-PadEndpoint $Mapping.SecondaryTarget $AudioSnapshot
+                        $second = Find-ApcSnapshotEndpoint $Mapping.SecondaryTarget $AudioSnapshot
                         if (-not $second -or $second.State -ne 'Active') { $status = 'Partial'; $state = 'Second device unavailable'; $tone = 'Warning' }
                         elseif ($ep.IsDefault) { $status = 'A active'; $state = 'First device is default'; $tone = 'Positive' }
                         elseif ($second.IsDefault) { $status = 'B active'; $state = 'Second device is default'; $tone = 'Positive' }
@@ -52,7 +39,7 @@ function Get-PadPresentation($Mapping, [object[]]$AudioSnapshot, [object[]]$BtSn
             else { $status = 'Offline'; $state = 'No audio link detected'; $tone = 'Warning' }
         } else {
             $status = switch ($action) {
-                'Hotkey' { 'Shortcut' } 'MediaKey' { 'Media' } 'SystemCommand' { 'Open' }
+                'Hotkey' { 'Shortcut' } 'MediaKey' { 'Media' } 'SystemCommand' { 'Open' } 'PeripheralCenter' { 'HUD command' }
                 'BalanceAll' { 'Balance' } 'None' { 'Unassigned' } default { 'Action' }
             }
             $state = $status

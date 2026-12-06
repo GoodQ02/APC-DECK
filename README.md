@@ -2,7 +2,13 @@
 
 Native Windows visual controller, hardware LED synchronizer, and Stream Deck–style action mapper for the **Akai Professional APC Key 25** (`USB\VID_09E8&PID_0027`).
 
-![APC-DECK 1:1 Hardware Twin UI](assets/apc-deck-ui.png)
+![APC-DECK offline preview of the daily control layout](assets/apc-deck-ui.png)
+
+## Peripheral Center and GoodDrive
+
+With Peripheral Center running (visible or docked), select an APC pad, button or piano key, choose **Peripheral Center**, pick a **HUD command**, and click **Apply**. Use `Loadout` for a first test. Output profiles such as `G560`, `Naim`, `Logi` and `PS5` use the same routing policy as the HUD. Pad 31 sends `MicMute` to the HUD for the Windows default recording device. K5, Scene 85, and the APC footer follow the Windows communications microphone, which can be a different device. `ChairToggleBtn` explicitly toggles rumble. APC reports delivery and the HUD shows the resulting state.
+
+For listening volume steps, use **Media control** with `VolumeUp` or `VolumeDown` while Peripheral Center handles media keys. **Windows default output volume** follows the Windows endpoint, which can be the Marshall Action 3. For a GoodDrive audio knob, choose **Application volume** and `chiaki`. Its level appears when the Windows playback session is available, and the existing pickup setting applies. Wheel, pedal and flight input configuration stays with the sim launcher.
 
 `APC-DECK` turns all **90 mappable physical controls** on the Akai APC Key 25—**8 rotary knobs (`K1`–`K8` in a `2×4` bank)**, **40 RGB clip-launch pads (`5×8` matrix)**, **6 circular scene launch / stop buttons**, **8 circular track/knob-control buttons**, **3 transport/shift buttons (`PLAY/PAUSE`, `REC`, `SHIFT`)**, and **25 synth-action piano keys (`C3`–`C5` with 15 white keys + 10 recessed black sharp/flat keys)**—into a zero-latency audio mixer, device router, Bluetooth wake-up controller, and hotkey macro surface.
 
@@ -80,17 +86,17 @@ Native Windows visual controller, hardware LED synchronizer, and Stream Deck–s
 
 | Section | Control IDs | MIDI Coordinates | Default Assignment |
 | :--- | :--- | :--- | :--- |
-| **Knobs `K1`–`K8` (`2×4` Bank)** | `Knob_48`–`Knob_55` | Ch 1 `CC 48`–`55` | `K1` **Master Out**, `K2` **`COMMAND_CENTER`**, `K3` **`VOICE_CUBE`**, `K4` **`PS5_HEADPHONES`**, `K5` **`M-AUDIO-AUX`**, `K6` **`META_VR`**, `K7` **`CMD_MIC`**, `K8` **`PS5_MIC`** |
-| **Pad Row 1 (Top)** | `Pad_32`–`Pad_39` | Ch 1 `Note 32`–`39` | **Set Default Device**: `CMD CTR` (`32`), `CUBE` (`33`), `PS5 HP` (`34`), `M-AUDIO` (`35`), `META VR` (`36`), `CMD MIC` (`37`), `PS5 MIC` (`38`), **`SWAP SPK A/B`** (`39`) |
-| **Pad Row 2** | `Pad_24`–`Pad_31` | Ch 1 `Note 24`–`31` | **Mute / Unmute Toggle**: `Master` (`24`), `CMD CTR` (`25`), `CUBE` (`26`), `PS5 HP` (`27`), `M-AUDIO` (`28`), `META VR` (`29`), `CMD MIC` (`30`), `PS5 MIC` (`31`) |
-| **Pad Row 3** | `Pad_16`–`Pad_23` | Ch 1 `Note 16`–`23` | **Enable / Disable Endpoint**: `CMD CTR` (`16`), `CUBE` (`17`), `PS5 HP` (`18`), `M-AUDIO` (`19`), `META VR` (`20`), `CMD MIC` (`21`), `PS5 MIC` (`22`), **`SWAP MIC A/B`** (`23`) |
-| **Pad Row 4** | `Pad_8`–`Pad_15` | Ch 1 `Note 8`–`15` | **Bluetooth & Tools**: `RB Meta 00YS` (`8`), `RB Meta 01JY` (`9`), `Joes iPhone` (`10`), **`BALANCE 95%`** (`11`), `Sound CPL` (`12`), `Mic CPL` (`13`), `App Mixer` (`14`), `BT Settings` (`15`) |
-| **Pad Row 5 (Bottom)** | `Pad_0`–`Pad_7` | Ch 1 `Note 0`–`7` | **Hotkeys & Media**: Speechify `Alt+Q` (`0`), `Alt+W` (`1`), `Alt+S` (`2`), `Alt+F` (`3`), `Alt+A` (`4`), Dictate `Win+H` (`5`), `Play/Pause` (`6`), `Next Track` (`7`) |
-| **Scene & Track Buttons** | `Scene_81`–`Scene_86`, `Track_64`–`Track_71` | Ch 1 `Note 81`–`86`, `64`–`71` | Media transport (`Stop`, `Prev`, `Next`, `Vol+`, `Vol-`), `Mute Default Mic`, `Balance All`, and quick Windows Sound/Mixer launchers |
-| **Transport & Shift** | `Trans_91`, `Trans_93`, `Trans_98` | Ch 1 `Note 91`, `93`, `98` | `PLAY/PAUSE` (`MediaKey PlayPause`), `REC (WIN+H)` (`Hotkey Win+H`), `SHIFT` (`SystemCommand app-mixer`) |
-| **25 Piano Keys** | `Key_48`–`Key_72` | Ch 2 `Note 48`–`72` | `C3`–`C5` synth keys (15 white + 10 black keys) pre-mapped and customizable for hotkeys, media, audio switches, or app launchers |
+| Knobs K1–K8 | `Knob_48`–`Knob_55` | Ch 1 CC 48–55 | Windows default output, GoodDrive (chiaki), Logitech Zone Vibe 100 output, Woojer Vest 3, Windows communications mic, M-Audio Producer mic, Logitech Zone Vibe 100 mic, Chrome |
+| Top row | `Pad_32`–`Pad_39` | Ch 1 notes 32–39 | G560 (32), Logitech Zone Vibe 100 (33), Focal / Naim (34), audio HUD (39) |
+| Second row | `Pad_24`–`Pad_31` | Ch 1 notes 24–31 | Volume down (24), output mute (25), volume up (26), microphone mute (31) |
+| Other square pads | Remaining 32 pads | Ch 1 notes 0–39 | Unassigned with LEDs off |
+| Scene and track buttons | `Scene_81`–`Scene_86`, `Track_64`–`Track_71` | Ch 1 notes 81–86, 64–71 | Media transport, communications microphone mute, volume and Windows sound settings. Select (86) is unassigned. |
+| Transport and Shift | `Trans_91`, `Trans_93`, `Trans_98` | Ch 1 notes 91, 93, 98 | Play/pause, dictate, and unassigned Shift |
+| Piano keys | `Key_48`–`Key_72` | Ch 2 notes 48–72 | Audio HUD (48), G560 (50), app routing (52). Other keys are unassigned. |
 
 ---
+
+For an editable overlay, run `python Export-AudioOverlay.py --photo <MK1-orthographic-JPEG>`. It reads the saved profile and writes an assignment CSV and an SVG with the supplied photo to the local profile’s **Audio overlay** folder. The SVG is a label proof without physical print calibration.
 
 ## Testing & Verification
 

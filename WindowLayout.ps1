@@ -14,11 +14,13 @@ function Resize-ControllerViewport {
     if (-not $deckViewport.Visible) { return }
     # Start from the full panel, not ClientSize (which includes yesterday's scrollbars).
     $availableW=$deckViewport.Width; $availableH=$deckViewport.Height
-    $horizontal=$availableW -lt 780; $vertical=$availableH -lt 580
+    $minWidth = $deckViewport.LogicalToDeviceUnits(780)
+    $minHeight = $deckViewport.LogicalToDeviceUnits(580)
+    $horizontal=$availableW -lt $minWidth; $vertical=$availableH -lt $minHeight
     if ($horizontal) { $availableH -= [Windows.Forms.SystemInformation]::HorizontalScrollBarHeight }
-    if ($vertical -or $availableH -lt 580) { $availableW -= [Windows.Forms.SystemInformation]::VerticalScrollBarWidth }
-    if (-not $horizontal -and $availableW -lt 780) { $availableH -= [Windows.Forms.SystemInformation]::HorizontalScrollBarHeight }
-    $width=[math]::Max(780,$availableW); $height=[math]::Max(580,$availableH)
+    if ($vertical -or $availableH -lt $minHeight) { $availableW -= [Windows.Forms.SystemInformation]::VerticalScrollBarWidth }
+    if (-not $horizontal -and $availableW -lt $minWidth) { $availableH -= [Windows.Forms.SystemInformation]::HorizontalScrollBarHeight }
+    $width=[math]::Max($minWidth,$availableW); $height=[math]::Max($minHeight,$availableH)
     $chassisLayout.Size = [Drawing.Size]::new($width,$height)
     $deckViewport.AutoScrollMinSize = $chassisLayout.Size
 }

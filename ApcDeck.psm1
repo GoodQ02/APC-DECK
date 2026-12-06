@@ -483,6 +483,7 @@ $script:EndpointCache         = @{}
 $script:NegativeEndpointCache = @{}
 $script:FriendlyNameCache     = @{}
 $script:SnapshotDevices       = @()
+$script:SnapshotOwners        = [Collections.Generic.HashSet[IDisposable]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
 $script:DefaultRenderDevice   = $null
 $script:DefaultCaptureDevice  = $null
 $script:LastSentLedVel        = @{}
@@ -528,57 +529,78 @@ function Initialize-BluetoothHelper {
     }
 }
 
+function Remove-RetiredSnapshotDevices($Retired, $Keep) {
+    # Defaults and resolved knobs can alias a snapshot wrapper. Release each native owner once.
+    $Retired.ExceptWith($Keep)
+    foreach ($device in $Retired) {
+        try { $device.Dispose() } catch { Write-Verbose "Could not release an audio endpoint: $_" }
+    }
+}
+
 function Get-AudioEndpointsSnapshot {
     param([hashtable]$FriendlyNames = @{})
     # Only plain strings cross from background discovery; COM endpoints stay on this thread.
     foreach ($id in $FriendlyNames.Keys) { $script:FriendlyNameCache[$id] = [string]$FriendlyNames[$id] }
     $enum = Get-SharedEnumerator
-    $defRenderDev  = try { $enum.GetDefaultAudioEndpoint([NAudio.CoreAudioApi.DataFlow]::Render, [NAudio.CoreAudioApi.Role]::Multimedia) } catch { $null }
-    $defCaptureDev = try { $enum.GetDefaultAudioEndpoint([NAudio.CoreAudioApi.DataFlow]::Capture, [NAudio.CoreAudioApi.Role]::Communications) } catch { $null }
+    $owners = [Collections.Generic.HashSet[IDisposable]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
+    try {
+        $defRenderDev  = try { $enum.GetDefaultAudioEndpoint([NAudio.CoreAudioApi.DataFlow]::Render, [NAudio.CoreAudioApi.Role]::Multimedia) } catch { $null }
+        $defCaptureDev = try { $enum.GetDefaultAudioEndpoint([NAudio.CoreAudioApi.DataFlow]::Capture, [NAudio.CoreAudioApi.Role]::Communications) } catch { $null }
+        foreach ($device in @($defRenderDev, $defCaptureDev)) {
+            if ($device -is [IDisposable]) { [void]$owners.Add($device) }
+        }
+        $defaultOut = if ($defRenderDev)  { $defRenderDev.ID }  else { '' }
+        $defaultIn  = if ($defCaptureDev) { $defCaptureDev.ID } else { '' }
+
+        $items   = [Collections.Generic.List[object]]::new()
+        $devList = [Collections.Generic.List[object]]::new()
+        foreach ($flow in @([NAudio.CoreAudioApi.DataFlow]::Render, [NAudio.CoreAudioApi.DataFlow]::Capture)) {
+            $eps = $enum.EnumerateAudioEndPoints($flow, [NAudio.CoreAudioApi.DeviceState]::All)
+            foreach ($ep in $eps) {
+                if ($ep -is [IDisposable]) { [void]$owners.Add($ep) }
+                $stateStr = try { $ep.State.ToString() } catch { 'Unknown' }
+                if ($stateStr -notin @('Active', 'Disabled', 'Unplugged')) { continue }
+                $fn = Get-EndpointFriendlyName -Endpoint $ep
+                $volPct = $null
+                $muted  = $false
+                if ($stateStr -eq 'Active') {
+                    try {
+                        $volPct = [int][math]::Round($ep.AudioEndpointVolume.MasterVolumeLevelScalar * 100)
+                        $muted  = [bool]$ep.AudioEndpointVolume.Mute
+                    } catch { }
+                }
+                $flowStr = $flow.ToString()
+                $devList.Add([pscustomobject]@{
+                    Device       = $ep
+                    ID           = $ep.ID
+                    FriendlyName = $fn
+                    Flow         = $flowStr
+                    State        = $stateStr
+                })
+                $items.Add([pscustomobject]@{
+                    ID          = $ep.ID
+                    FriendlyName= $fn
+                    Flow        = $flowStr
+                    State       = $stateStr
+                    IsDefault   = ($ep.ID -eq $defaultOut -or $ep.ID -eq $defaultIn)
+                    VolumePct   = $volPct
+                    Muted       = $muted
+                })
+            }
+        }
+    } catch {
+        Remove-RetiredSnapshotDevices $owners $script:SnapshotOwners
+        throw
+    }
+    $retired = $script:SnapshotOwners
+    $script:SnapshotOwners = $owners
     $script:DefaultRenderDevice  = $defRenderDev
     $script:DefaultCaptureDevice = $defCaptureDev
-    $defaultOut = if ($defRenderDev)  { $defRenderDev.ID }  else { '' }
-    $defaultIn  = if ($defCaptureDev) { $defCaptureDev.ID } else { '' }
-
-    $items   = [Collections.Generic.List[object]]::new()
-    $devList = [Collections.Generic.List[object]]::new()
-    foreach ($flow in @([NAudio.CoreAudioApi.DataFlow]::Render, [NAudio.CoreAudioApi.DataFlow]::Capture)) {
-        $eps = $enum.EnumerateAudioEndPoints($flow, [NAudio.CoreAudioApi.DeviceState]::All)
-        foreach ($ep in $eps) {
-            $stateStr = try { $ep.State.ToString() } catch { 'Unknown' }
-            if ($stateStr -notin @('Active', 'Disabled', 'Unplugged')) { continue }
-            $fn = Get-EndpointFriendlyName -Endpoint $ep
-            $volPct = $null
-            $muted  = $false
-            if ($stateStr -eq 'Active') {
-                try {
-                    $volPct = [int][math]::Round($ep.AudioEndpointVolume.MasterVolumeLevelScalar * 100)
-                    $muted  = [bool]$ep.AudioEndpointVolume.Mute
-                } catch { }
-            }
-            $flowStr = $flow.ToString()
-            $devList.Add([pscustomobject]@{
-                Device       = $ep
-                ID           = $ep.ID
-                FriendlyName = $fn
-                Flow         = $flowStr
-                State        = $stateStr
-            })
-            $items.Add([pscustomobject]@{
-                ID          = $ep.ID
-                FriendlyName= $fn
-                Flow        = $flowStr
-                State       = $stateStr
-                IsDefault   = ($ep.ID -eq $defaultOut -or $ep.ID -eq $defaultIn)
-                VolumePct   = $volPct
-                Muted       = $muted
-            })
-        }
-    }
     $script:SnapshotDevices = $devList.ToArray()
     # Rebind aliases/defaults against the fresh snapshot, not a previously active device.
     $script:EndpointCache.Clear()
     $script:NegativeEndpointCache.Clear()
+    Remove-RetiredSnapshotDevices $retired $owners
     return $items.ToArray()
 }
 
@@ -606,6 +628,29 @@ function Get-PairedBluetoothDevices {
     return $list.ToArray()
 }
 
+# Match the same target syntax in the inspector, observed state and hardware LEDs.
+function Find-ApcSnapshotEndpoint([string]$Target, [object[]]$Snapshot) {
+    if ([string]::IsNullOrWhiteSpace($Target)) { return $null }
+    $flow = ''
+    if ($Target -match '^\[(Render|Capture)\] (.+)$') {
+        $flow = $Matches[1]
+        $Target = $Matches[2]
+    }
+    $inactive = $null
+    foreach ($endpoint in $Snapshot) {
+        if ($flow -and $endpoint.Flow -ne $flow) { continue }
+        $matched = if ($flow) { $endpoint.ID -ieq $Target -or $endpoint.FriendlyName -ieq $Target }
+            elseif ($Target -eq '@DefaultRender') { $endpoint.IsDefault -and $endpoint.Flow -eq 'Render' }
+            elseif ($Target -eq '@DefaultCapture') { $endpoint.IsDefault -and $endpoint.Flow -eq 'Capture' }
+            else { $endpoint.ID -ieq $Target -or $endpoint.FriendlyName.IndexOf($Target, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+        if ($matched) {
+            if ($endpoint.State -eq 'Active') { return $endpoint }
+            if (-not $inactive) { $inactive = $endpoint }
+        }
+    }
+    return $inactive
+}
+
 function Resolve-AudioEndpoint {
     param(
         [string]$MatchPattern,
@@ -614,7 +659,13 @@ function Resolve-AudioEndpoint {
         [switch]$UseCache
     )
     if ([string]::IsNullOrWhiteSpace($MatchPattern)) { return $null }
-    $cacheKey = "$Flow|$IncludeDisabled|$MatchPattern"
+    $qualified = $MatchPattern -match '^\[(Render|Capture)\] (.+)$'
+    if ($qualified) {
+        if ($Flow -ne 'All' -and $Flow -ne $Matches[1]) { return $null }
+        $Flow = $Matches[1]
+        $MatchPattern = $Matches[2]
+    }
+    $cacheKey = "$Flow|$IncludeDisabled|$qualified|$MatchPattern"
     if ($UseCache) {
         if ($script:EndpointCache.ContainsKey($cacheKey)) {
             $cached = $script:EndpointCache[$cacheKey]
@@ -647,7 +698,7 @@ function Resolve-AudioEndpoint {
         foreach ($sd in $script:SnapshotDevices) {
             if (-not $IncludeDisabled -and $sd.State -ne 'Active') { continue }
             if ($Flow -ne 'All' -and $sd.Flow -ne $Flow) { continue }
-            if ($sd.ID -ieq $MatchPattern -or $sd.FriendlyName -ieq $MatchPattern -or $sd.FriendlyName.IndexOf($MatchPattern, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            if ($sd.ID -ieq $MatchPattern -or $sd.FriendlyName -ieq $MatchPattern -or (-not $qualified -and $sd.FriendlyName.IndexOf($MatchPattern, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
                 $script:EndpointCache[$cacheKey] = $sd.Device
                 return $sd.Device
             }
@@ -664,7 +715,7 @@ function Resolve-AudioEndpoint {
         $eps = $enum.EnumerateAudioEndPoints($f, $stateMask)
         foreach ($ep in $eps) {
             $fn = Get-EndpointFriendlyName -Endpoint $ep
-            if ($ep.ID -ieq $MatchPattern -or $fn -ieq $MatchPattern -or $fn.IndexOf($MatchPattern, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            if ($ep.ID -ieq $MatchPattern -or $fn -ieq $MatchPattern -or (-not $qualified -and $fn.IndexOf($MatchPattern, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
                 if ($UseCache) { $script:EndpointCache[$cacheKey] = $ep }
                 return $ep
             }
@@ -808,11 +859,39 @@ function Parse-HotkeyChord {
     }
 }
 
+# The HUD owns these commands and decides whether the selected device is ready.
+function Get-PeripheralCenterCommands {
+    'Loadout','Apps','System','G560','Naim','Logi','PS5','Meta','Blue',
+        'MicProducer','MicLogi','MicPS5','MicMeta','MicQuest','MicMute','SyncCallsMic','ChairToggleBtn'
+    $registry = Join-Path $env:LOCALAPPDATA 'GoodCube/PeripheralCenter/device-registry.json'
+    if (Test-Path -LiteralPath $registry) {
+        $saved = Get-Content -LiteralPath $registry -Raw -Encoding utf8 | ConvertFrom-Json
+        $saved.Devices | Where-Object { $_.Role -in 'Speakers','Headphones' -and $_.Key -cmatch '^Added_[0-9a-f]{32}$' } | ForEach-Object Key
+    }
+}
+
+function Invoke-PeripheralCenterCommand([string]$Command) {
+    # The installed sender validates command syntax. The HUD resolves enrolled keys at dispatch.
+    if (-not (Get-Variable -Name PeripheralDeckType -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+        $senderPath = Join-Path (Split-Path $script:ModuleRoot -Parent) 'peripheral-center\DeckCommands.cs'
+        if (-not (Test-Path -LiteralPath $senderPath)) { throw 'Peripheral Center command sender is missing.' }
+        if (-not ('DeckCommands' -as [type])) { Add-Type -Path $senderPath }
+        $script:PeripheralDeckType = [DeckCommands]
+    }
+    if (-not $script:PeripheralDeckType::Valid($Command) -or
+        ($Command.StartsWith('Added_') -and $Command -cnotin (Get-PeripheralCenterCommands))) {
+        throw "Installed Peripheral Center does not support $Command."
+    }
+    if (-not $script:PeripheralDeckType::Send($Command)) { throw 'Could not deliver command. Open Peripheral Center and try again.' }
+    return "Requested $Command in Peripheral Center."
+}
+
 function Invoke-ApcAction {
     param(
         [Parameter(Mandatory)][pscustomobject]$Mapping
     )
     switch ($Mapping.ActionType) {
+        'PeripheralCenter' { return Invoke-PeripheralCenterCommand $Mapping.Target }
         'None' {
             return 'No action assigned.'
         }
@@ -1004,41 +1083,35 @@ function Get-PadLedVelocity {
 
     switch ($Mapping.ActionType) {
         'SetDefaultDevice' {
-            $match = @($AudioSnapshot | Where-Object { $_.FriendlyName -match [regex]::Escape($Mapping.Target) -or $_.ID -eq $Mapping.Target } | Select-Object -First 1)
-            if (-not $match.Count) { return 0 }
-            if ($match[0].State -eq 'Disabled') {
+            $match = Find-ApcSnapshotEndpoint $Mapping.Target $AudioSnapshot
+            if (-not $match) { return 0 }
+            if ($match.State -eq 'Disabled') {
                 return $(if ($offColor -ne 'Auto') { Convert-ColorNameToApcVelocity $offColor 3 } else { 3 })
             }
-            if ($match[0].IsDefault) {
+            if ($match.IsDefault) {
                 return $(if ($onColor -notin @('Auto','')) { Convert-ColorNameToApcVelocity $onColor 1 } else { 1 })
             }
             return $(if ($offColor -ne 'Auto') { Convert-ColorNameToApcVelocity $offColor 5 } else { 5 })
         }
         'SwapDevices' {
-            $matchA = @($AudioSnapshot | Where-Object { $_.FriendlyName -match [regex]::Escape($Mapping.Target) -or $_.ID -eq $Mapping.Target } | Select-Object -First 1)
-            if ($matchA.Count -and $matchA[0].IsDefault) {
+            $matchA = Find-ApcSnapshotEndpoint $Mapping.Target $AudioSnapshot
+            if ($matchA -and $matchA.IsDefault) {
                 return $(if ($onColor -notin @('Auto','')) { Convert-ColorNameToApcVelocity $onColor 1 } else { 1 })
             }
             return $(if ($offColor -ne 'Auto') { Convert-ColorNameToApcVelocity $offColor 5 } else { 5 })
         }
         'MuteToggle' {
-            $match = @(if ($Mapping.Target -eq '@DefaultCapture') {
-                @($AudioSnapshot | Where-Object { $_.Flow -eq 'Capture' -and $_.IsDefault } | Select-Object -First 1)
-            } elseif ($Mapping.Target -eq '@DefaultRender') {
-                @($AudioSnapshot | Where-Object { $_.Flow -eq 'Render' -and $_.IsDefault } | Select-Object -First 1)
-            } else {
-                @($AudioSnapshot | Where-Object { $_.FriendlyName -match [regex]::Escape($Mapping.Target) -or $_.ID -eq $Mapping.Target } | Select-Object -First 1)
-            })
-            if (-not $match.Count -or $match[0].State -ne 'Active') { return 0 }
-            if ($match[0].Muted) {
+            $match = Find-ApcSnapshotEndpoint $Mapping.Target $AudioSnapshot
+            if (-not $match -or $match.State -ne 'Active') { return 0 }
+            if ($match.Muted) {
                 return $(if ($offColor -ne 'Auto') { Convert-ColorNameToApcVelocity $offColor 3 } else { 3 })
             }
             return $(if ($onColor -notin @('Auto','')) { Convert-ColorNameToApcVelocity $onColor 1 } else { 1 })
         }
         'EndpointEnableToggle' {
-            $match = @($AudioSnapshot | Where-Object { $_.FriendlyName -match [regex]::Escape($Mapping.Target) -or $_.ID -eq $Mapping.Target } | Select-Object -First 1)
-            if (-not $match.Count) { return 0 }
-            if ($match[0].State -eq 'Active') {
+            $match = Find-ApcSnapshotEndpoint $Mapping.Target $AudioSnapshot
+            if (-not $match) { return 0 }
+            if ($match.State -eq 'Active') {
                 return $(if ($onColor -notin @('Auto','')) { Convert-ColorNameToApcVelocity $onColor 1 } else { 1 })
             }
             return $(if ($offColor -ne 'Auto') { Convert-ColorNameToApcVelocity $offColor 3 } else { 3 })
@@ -1125,72 +1198,41 @@ function New-DefaultApcProfile {
         })
     }
 
-    # 8 Rotary Knobs (K1..K8 -> CC 48..55 on Channel 1)
-    Add-Map 'Knob_48' 'Knob' 0 48 'K1: MASTER OUT'   'VolumeMasterOut'  '@DefaultRender'
-    Add-Map 'Knob_49' 'Knob' 0 49 'K2: CMD CENTER'   'VolumeDevice'     'COMMAND_CENTER'
-    Add-Map 'Knob_50' 'Knob' 0 50 'K3: VOICE CUBE'   'VolumeDevice'     'VOICE_CUBE'
-    Add-Map 'Knob_51' 'Knob' 0 51 'K4: PS5 HEADPH'   'VolumeDevice'     'PS5_HEADPHONES'
-    Add-Map 'Knob_52' 'Knob' 0 52 'K5: M-AUDIO AUX'  'VolumeDevice'     'M-AUDIO-AUX'
-    Add-Map 'Knob_53' 'Knob' 0 53 'K6: META VR OUT'  'VolumeDevice'     'META_VR'
-    Add-Map 'Knob_54' 'Knob' 0 54 'K7: CMD MIC'      'VolumeDevice'     'CMD_MIC'
-    Add-Map 'Knob_55' 'Knob' 0 55 'K8: PS5 MIC'      'VolumeDevice'     'PS5_MIC'
+    # Device-specific knobs distinguish playback and recording endpoints with the same name.
+    Add-Map 'Knob_48' 'Knob' 0 48 'K1: WIN DEFAULT'    'VolumeMasterOut'  '@DefaultRender'
+    Add-Map 'Knob_49' 'Knob' 0 49 'K2: GOODDRIVE'      'VolumeApp'        'chiaki'
+    Add-Map 'Knob_50' 'Knob' 0 50 'K3: ZONE VIBE 100'  'VolumeDevice'     '[Render] LOGI_Zone-Vibe-100 (Zone Vibe Wireless)'
+    Add-Map 'Knob_51' 'Knob' 0 51 'K4: WOOJER VEST'       'VolumeDevice'     '[Render] Woojer_Vest-WJRV3101 (Realtek(R) Audio)'
+    Add-Map 'Knob_52' 'Knob' 0 52 'K5: COMMS MIC'      'VolumeDefaultMic' '@DefaultCapture'
+    Add-Map 'Knob_53' 'Knob' 0 53 'K6: PRODUCER MIC'   'VolumeDevice'     '[Capture] M-Audio_Producer-3 (Producer USB)'
+    Add-Map 'Knob_54' 'Knob' 0 54 'K7: ZONE VIBE MIC'  'VolumeDevice'     '[Capture] LOGI_Zone-Vibe-100 (Zone Vibe Wireless)'
+    Add-Map 'Knob_55' 'Knob' 0 55 'K8: CHROME'         'VolumeApp'        'chrome'
 
-    # Row 1 of Pads (Top Row, Notes 32..39): Select Default Audio Output / Input + A/B Swaps
-    Add-Map 'Pad_32' 'Pad' 0 32 'OUT: CMD CTR'   'SetDefaultDevice' 'COMMAND_CENTER' '' 'Green' 'Amber'
-    Add-Map 'Pad_33' 'Pad' 0 33 'OUT: CUBE'      'SetDefaultDevice' 'VOICE_CUBE'     '' 'Green' 'Amber'
-    Add-Map 'Pad_34' 'Pad' 0 34 'OUT: PS5 HP'    'SetDefaultDevice' 'PS5_HEADPHONES' '' 'Green' 'Amber'
-    Add-Map 'Pad_35' 'Pad' 0 35 'OUT: M-AUDIO'   'SetDefaultDevice' 'M-AUDIO-AUX'    '' 'Green' 'Amber'
-    Add-Map 'Pad_36' 'Pad' 0 36 'OUT: META VR'   'SetDefaultDevice' 'META_VR'        '' 'Green' 'Amber'
-    Add-Map 'Pad_37' 'Pad' 0 37 'MIC: CMD USB'   'SetDefaultDevice' 'CMD_MIC'        '' 'Green' 'Amber'
-    Add-Map 'Pad_38' 'Pad' 0 38 'MIC: PS5 LINK'  'SetDefaultDevice' 'PS5_MIC'        '' 'Green' 'Amber'
-    Add-Map 'Pad_39' 'Pad' 0 39 'SWAP SPK A/B'   'SwapDevices'      'COMMAND_CENTER' 'VOICE_CUBE' 'Green' 'Amber'
-
-    # Row 2 of Pads (Notes 24..31): Mute / Unmute per device (Green = Live, Red = Muted)
-    Add-Map 'Pad_24' 'Pad' 0 24 'MUTE MASTER'    'MuteToggle' '@DefaultRender'  '' 'Green' 'Red'
-    Add-Map 'Pad_25' 'Pad' 0 25 'MUTE CMD CTR'   'MuteToggle' 'COMMAND_CENTER'  '' 'Green' 'Red'
-    Add-Map 'Pad_26' 'Pad' 0 26 'MUTE CUBE'      'MuteToggle' 'VOICE_CUBE'      '' 'Green' 'Red'
-    Add-Map 'Pad_27' 'Pad' 0 27 'MUTE PS5 HP'    'MuteToggle' 'PS5_HEADPHONES'  '' 'Green' 'Red'
-    Add-Map 'Pad_28' 'Pad' 0 28 'MUTE M-AUDIO'   'MuteToggle' 'M-AUDIO-AUX'     '' 'Green' 'Red'
-    Add-Map 'Pad_29' 'Pad' 0 29 'MUTE META VR'   'MuteToggle' 'META_VR'         '' 'Green' 'Red'
-    Add-Map 'Pad_30' 'Pad' 0 30 'MUTE CMD MIC'   'MuteToggle' 'CMD_MIC'         '' 'Green' 'Red'
-    Add-Map 'Pad_31' 'Pad' 0 31 'MUTE PS5 MIC'   'MuteToggle' 'PS5_MIC'         '' 'Green' 'Red'
-
-    # Row 3 of Pads (Notes 16..23): Activate / Deactivate Windows Audio Endpoints (Enable / Disable)
-    Add-Map 'Pad_16' 'Pad' 0 16 'EN/DIS CMD'     'EndpointEnableToggle' 'COMMAND_CENTER' '' 'Green' 'Red'
-    Add-Map 'Pad_17' 'Pad' 0 17 'EN/DIS CUBE'    'EndpointEnableToggle' 'VOICE_CUBE'     '' 'Green' 'Red'
-    Add-Map 'Pad_18' 'Pad' 0 18 'EN/DIS PS5 HP'  'EndpointEnableToggle' 'PS5_HEADPHONES' '' 'Green' 'Red'
-    Add-Map 'Pad_19' 'Pad' 0 19 'EN/DIS M-AUD'   'EndpointEnableToggle' 'M-AUDIO-AUX'    '' 'Green' 'Red'
-    Add-Map 'Pad_20' 'Pad' 0 20 'EN/DIS VR OUT'  'EndpointEnableToggle' 'META_VR'        '' 'Green' 'Red'
-    Add-Map 'Pad_21' 'Pad' 0 21 'EN/DIS CMD MIC' 'EndpointEnableToggle' 'CMD_MIC'        '' 'Green' 'Red'
-    Add-Map 'Pad_22' 'Pad' 0 22 'EN/DIS PS5 MIC' 'EndpointEnableToggle' 'PS5_MIC'        '' 'Green' 'Red'
-    Add-Map 'Pad_23' 'Pad' 0 23 'SWAP MIC A/B'   'SwapDevices'          'CMD_MIC'        'PS5_MIC' 'Green' 'Amber'
-
-    # Row 4 of Pads (Notes 8..15): Bluetooth Connect + Audio Balance + Windows Sound Panels
-    Add-Map 'Pad_8'  'Pad' 0 8  'BT: META CLR'   'BluetoothConnect' 'RB Meta 00YS'   '' 'Green' 'Red'
-    Add-Map 'Pad_9'  'Pad' 0 9  'BT: META BLU'   'BluetoothConnect' 'RB Meta 01JY'   '' 'Green' 'Red'
-    Add-Map 'Pad_10' 'Pad' 0 10 'BT: IPHONE'     'BluetoothConnect' 'Joes iPhone'    '' 'Green' 'Red'
-    Add-Map 'Pad_11' 'Pad' 0 11 'BALANCE 95%'    'BalanceAll'       ''               '' 'Green' 'Off'
-    Add-Map 'Pad_12' 'Pad' 0 12 'SOUND CPL'      'SystemCommand'    'sound-cpl'      '' 'Amber' 'Off'
-    Add-Map 'Pad_13' 'Pad' 0 13 'MIC CPL'        'SystemCommand'    'recording-cpl'  '' 'Amber' 'Off'
-    Add-Map 'Pad_14' 'Pad' 0 14 'APP MIXER'      'SystemCommand'    'app-mixer'      '' 'Amber' 'Off'
-    Add-Map 'Pad_15' 'Pad' 0 15 'BT SETTINGS'    'SystemCommand'    'bt-settings'    '' 'Amber' 'Off'
-
-    # Row 5 of Pads (Bottom Row, Notes 0..7): Speechify Hotkeys + Voice Dictation + Media Transport
-    Add-Map 'Pad_0'  'Pad' 0 0  'READ (Alt+Q)'   'Hotkey'   'Alt+Q'      '' 'Amber' 'Off'
-    Add-Map 'Pad_1'  'Pad' 0 1  'PAUSE (Alt+W)'  'Hotkey'   'Alt+W'      '' 'Amber' 'Off'
-    Add-Map 'Pad_2'  'Pad' 0 2  'SLOW (Alt+S)'   'Hotkey'   'Alt+S'      '' 'Amber' 'Off'
-    Add-Map 'Pad_3'  'Pad' 0 3  'FAST (Alt+F)'   'Hotkey'   'Alt+F'      '' 'Amber' 'Off'
-    Add-Map 'Pad_4'  'Pad' 0 4  'SPEAK (Alt+A)'  'Hotkey'   'Alt+A'      '' 'Amber' 'Off'
-    Add-Map 'Pad_5'  'Pad' 0 5  'DICTATE Win+H'  'Hotkey'   'Win+H'      '' 'Green' 'Off'
-    Add-Map 'Pad_6'  'Pad' 0 6  'MEDIA PLAY'     'MediaKey' 'PlayPause'  '' 'Green' 'Off'
-    Add-Map 'Pad_7'  'Pad' 0 7  'MEDIA NEXT'     'MediaKey' 'NextTrack'  '' 'Amber' 'Off'
+    $padAssignments = @{
+        32 = @('G560', 'PeripheralCenter', 'G560', 'Green')
+        33 = @('ZONE VIBE 100', 'PeripheralCenter', 'Logi', 'Green')
+        34 = @('FOCAL / NAIM', 'PeripheralCenter', 'Naim', 'Green')
+        39 = @('AUDIO HUD', 'PeripheralCenter', 'Loadout', 'Green')
+        24 = @('VOL -2 dB', 'MediaKey', 'VolumeDown', 'Amber')
+        25 = @('OUTPUT MUTE', 'MediaKey', 'VolumeMute', 'Amber')
+        26 = @('VOL +2 dB', 'MediaKey', 'VolumeUp', 'Amber')
+        31 = @('MIC MUTE', 'PeripheralCenter', 'MicMute', 'Red')
+    }
+    foreach ($note in 0..39) {
+        if ($padAssignments.ContainsKey($note)) {
+            $label, $action, $target, $color = $padAssignments[$note]
+            Add-Map "Pad_$note" 'Pad' 0 $note $label $action $target '' $color 'Off'
+        } else {
+            Add-Map "Pad_$note" 'Pad' 0 $note '' 'None' '' '' 'Off' 'Off'
+        }
+    }
 
     # 5 Round Scene Buttons on the Right (Notes 82..86) + Stop All Clips (81)
     Add-Map 'Scene_82' 'Scene' 0 82 'CLIP STOP'   'MediaKey'      'Stop'            '' 'Green' 'Off'
     Add-Map 'Scene_83' 'Scene' 0 83 'SOLO'        'MediaKey'      'PrevTrack'       '' 'Green' 'Off'
     Add-Map 'Scene_84' 'Scene' 0 84 'REC ARM'     'Hotkey'        'Win+H'           '' 'Green' 'Off'
-    Add-Map 'Scene_85' 'Scene' 0 85 'MUTE MIC'    'MuteToggle'    '@DefaultCapture' '' 'Green' 'Off'
-    Add-Map 'Scene_86' 'Scene' 0 86 'SELECT'      'BalanceAll'    ''                '' 'Green' 'Off'
+    Add-Map 'Scene_85' 'Scene' 0 85 'MUTE COMMS MIC'    'MuteToggle'    '@DefaultCapture' '' 'Green' 'Off'
+    Add-Map 'Scene_86' 'Scene' 0 86 'SELECT'      'None'          ''                '' 'Off' 'Off'
     Add-Map 'Scene_81' 'Scene' 0 81 'STOP ALL'    'MediaKey'      'PlayPause'       '' 'Green' 'Off'
 
     # 8 Track / Knob-Mode Buttons Below the Grid (Notes 64..71)
@@ -1206,14 +1248,19 @@ function New-DefaultApcProfile {
     # 3 Dedicated Transport & Shift Buttons Below Knob Bank (Notes 91, 93, 98 on Channel 1)
     Add-Map 'Trans_91' 'Transport' 0 91 'PLAY / PAUSE' 'MediaKey'   'PlayPause' '' 'Green' 'Off'
     Add-Map 'Trans_93' 'Transport' 0 93 'REC (DICTATE)' 'Hotkey'    'Win+H'     '' 'Red'   'Off'
-    Add-Map 'Trans_98' 'Transport' 0 98 'SHIFT (BAL)'  'BalanceAll' ''          '' 'Amber' 'Off'
+    Add-Map 'Trans_98' 'Transport' 0 98 'SHIFT'        'None'       ''          '' 'Off' 'Off'
 
     # 25 Piano Keys (Channel 2, Notes 48..72 -> C3..C5)
     $noteNames = @('C','C#','D','D#','E','F','F#','G','G#','A','A#','B')
     for ($n = 48; $n -le 72; $n++) {
         $oct = [int][math]::Floor(($n / 12) - 1)
         $nm  = $noteNames[$n % 12] + $oct
-        Add-Map "Key_$n" 'Key' 1 $n "KEY $nm" 'None' '' '' 'Off' 'Off'
+        switch ($n) {
+            48 { Add-Map "Key_$n" 'Key' 1 $n 'AUDIO HUD' 'PeripheralCenter' 'Loadout' '' 'Off' 'Off' }
+            50 { Add-Map "Key_$n" 'Key' 1 $n 'G560 SPEAKERS' 'PeripheralCenter' 'G560' '' 'Off' 'Off' }
+            52 { Add-Map "Key_$n" 'Key' 1 $n 'APP ROUTING' 'PeripheralCenter' 'Apps' '' 'Off' 'Off' }
+            default { Add-Map "Key_$n" 'Key' 1 $n "KEY $nm" 'None' '' '' 'Off' 'Off' }
+        }
     }
 
     return $controls.ToArray()
@@ -1279,11 +1326,12 @@ Export-ModuleMember -Function @(
     'Clear-AudioEndpointCache',
     'Get-AudioEndpointsSnapshot',
     'Get-PairedBluetoothDevices',
-    'Resolve-AudioEndpoint',
+    'Resolve-AudioEndpoint', 'Find-ApcSnapshotEndpoint',
     'Convert-MidiCcToScalar',
     'Get-CurrentMappingVolumePct',
     'Set-AudioVolumeByMapping',
     'Invoke-ApcAction',
+    'Get-PeripheralCenterCommands',
     'Convert-ColorNameToApcVelocity',
     'Get-PadLedVelocity',
     'Sync-ApcHardwareLeds',

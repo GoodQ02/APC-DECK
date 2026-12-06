@@ -47,18 +47,7 @@ This document provides the complete technical handoff for **APC-DECK** (`C:\Tool
   - **3 Rectangular Transport / Shift Buttons (`Trans_91`, `Trans_93`, `Trans_98`)**: `PLAY/PAUSE`, `REC`, and `SHIFT` below the knob bank (`Ch 1 Notes 91, 93, 98`)
   - **25 Synth-Action Piano Keys (`Key_48`–`Key_72`)**: `C3`–`C5` (15 full-height white keys + 10 recessed black sharp/flat keys) rendered on a single double-buffered geometric canvas (`Ch 2 Notes 48–72`)
 
-### Default 8-Knob Audio Mixer Mapping on GOOD-CUBE
-
-| Knob | ControlId | MIDI CC | Default Action | Target Endpoint on GOOD-CUBE |
-| :--- | :--- | :---: | :--- | :--- |
-| **`K1`** | `Knob_48` | `CC 48` | `VolumeMasterOut` | `@DefaultRender` (`LOGI_VIBES (Zone Vibe Wireless)`) |
-| **`K2`** | `Knob_49` | `CC 49` | `VolumeDevice` | `COMMAND_CENTER (Realtek(R) Audio)` |
-| **`K3`** | `Knob_50` | `CC 50` | `VolumeDevice` | `VOICE_CUBE (Realtek(R) Audio)` |
-| **`K4`** | `Knob_51` | `CC 51` | `VolumeDevice` | `PS5_HEADPHONES (PlayStation Link Adapter)` |
-| **`K5`** | `Knob_52` | `CC 52` | `VolumeDevice` | `M-AUDIO-AUX (5- Producer USB)` |
-| **`K6`** | `Knob_53` | `CC 53` | `VolumeDevice` | `META_VR (Oculus Virtual Audio Device)` |
-| **`K7`** | `Knob_54` | `CC 54` | `VolumeDevice` | `CMD_MIC (5- Producer USB)` |
-| **`K8`** | `Knob_55` | `CC 55` | `VolumeDevice` | `PS5_MIC (PlayStation Link Adapter)` |
+The [default layout](../README.md#default-90-control-layout) lists the current mixer and hardware assignments.
 
 ---
 
@@ -271,7 +260,7 @@ The user authorized implementation and restart after testing, keeping hardware l
 
 - Confirmed PID 85456's command line and that the inspector showed no pending changes, then used normal Stop mode. It exited before Wait-Process attached; verified absent before launching the existing desktop shortcut through Explorer on the default desktop.
 - Replacement PID **84116**, HWND **4067126**, was visible/responding and displayed MIDI IN / LED OUT ONLINE. Restored the prior window frame: 1665×962 at x=888/y=265 (desktop tooling rounds the requested width by one pixel).
-- Post-restart rendered levels matched a fresh read-only Windows snapshot: master 42%, COMMAND_CENTER 31%, VOICE_CUBE 38%, M-AUDIO 34%, CMD_MIC 100%, PS5_MIC 10%; PS5_HEADPHONES and META_VR output both 0% and muted.
+- Post-restart rendered levels and mute state matched a fresh read-only Windows snapshot.
 - Profile SHA-256 stayed **D7C5D06D756824D37E882F2C7703BA5376BF002E1AD67EC7B2F79D665128FCC4**. The app is left open. No deliberate live volume-change or physical-knob latency experiment was performed.
 
 Remaining audit priorities: keyboard/focus and piano accessibility, broader contrast/state consistency and DPI qualification, and optional app-session readback. Reuse this pass's completed evidence unless code or conditions change.
@@ -384,14 +373,14 @@ The full Narrator journey is **not complete**. Existing automation-provider test
 
 ### Interactive follow-up after the user unlocked Windows
 
-- Used the isolated offline probe again (PID 74760), preserving production PID 69408 and the real profile. Narrator speech recap visibly confirmed **Pad_32 — OUT: CMD CTR**, SetDefaultDevice, Default, Green LED, row/column; **C sharp 3 — KEY C#3 — Key_49**, button/None; and F8 output **KEY D3. Key_50. Saved · no pending changes. Action: None. Test saved action (Ctrl+T)**. This is actual Narrator speech-history evidence, beyond provider/API acceptance.
+- The offline probe verified Narrator speech history for pad and piano-key names, the selected action, LED color, location, and F8 details.
 - Exercised native inspector focus, label draft, empty target, Revert, simulated save failure with retained draft, successful retry, recorded Test, and cached knob F8 status. The empty target disabled Apply/Test and queued the explanatory error; failure retained the draft; retry saved only the offline copy. Do not classify these later announcements as spoken acceptance: the restarted Narrator's recap could not be reopened reliably through the lower-integrity helper. A manual shortcut request was sent; no reply was received before cleanup.
 - The `desktop_unlocked=false` driver field was still returned after unlock, while a read-only Win32 input-desktop query returned **Default**. That field alone is insufficient evidence that Windows is locked. Later foreground/input errors explicitly described Windows integrity/UIAccess restrictions. Do not repeat the earlier lock diagnosis from that field alone.
 - Applied **Desert** through Windows Settings → Accessibility → Contrast themes. Verified actual OS `hcwhite.theme`, probe HighContrast=True, Window=-1297 / WindowText=-12763843, and inspected `accessibility\actual-desert.png`: inspector, selected knob, transport boundaries, pad labels, and natural/sharp piano identities remained readable. Restored **None** through Settings and verified `Custom.theme`, HighContrast=False, white/black system colors, text scale 105, original Flags 4152/empty scheme, and the prior remembered dark contrast theme. Both actual dark and light theme transitions are now qualified.
 - No application code changed in this follow-up, so the preceding full-suite receipt remains applicable. Remaining acceptance is the actual Narrator spoken inspector error/save/retry/Revert/Test sequence and a fuller spoken navigation sample; it requires an interactive recap or listening check. The broader functionality already has passing automated tests.
 - Follow-up cleanup verified: Narrator exited (RunningState=0), offline probe exited, Settings closed, production PID 69408 remains responding at 1665×962 / x888 / y265, and profile SHA-256 is unchanged. No additional restart was needed.
 - The assisted recap attempt replayed empty-target error, Revert, draft edit, simulated save failure, retry, and Test in offline probe PID 93824 / HWND 1508372 with Narrator PID 51164. Notifications submitted with focus; the real profile remained unchanged. The user then clarified that the crosshair/dim overlay belonged to Speechify and chose Speechify as the preferred reader. Further Narrator spoken acceptance is deferred in favor of this on-demand workflow; the partial Narrator qualification above remains accurate.
-- Verified the installed Speechify shortcuts: Alt+A reads selected text, Alt+X captures a screen region to listen, and Alt+Q pauses/resumes. With the offline probe in front, selected its native status text and invoked Alt+A. Speechify's Today listening history contained the exact status and result: `MIDI: OFFLINE | Speaker: COMMAND_CENTER (50%) | Mic: CMD_MIC (50%)` and `[TEST Pad_32 — not saved] Offline action test recorded; no action executed.` This proves selected-text ingestion/listening-history evidence, not independent auditory verification or screenshot-OCR qualification. F8's Windows notifications do not automatically invoke Speechify.
+- Verified the installed Speechify shortcuts and confirmed the selected offline status and test-result text appeared in listening history. Screenshot OCR and auditory verification were separate checks.
 - Final cleanup on 2026-10-29: exited Narrator through Narrator Home (RunningState=0), closed probe PID 93824 using its stop marker, and left Speechify running on its Shortcuts page. Production PID 69408 remained responding. Real profile SHA-256 remained D7C5D06D756824D37E882F2C7703BA5376BF002E1AD67EC7B2F79D665128FCC4; Windows text scale was 105, contrast Flags were 4152, and Custom.theme was restored. No application code changed or additional restart was needed during that follow-up.
 
 ### Release verification (2026-11-04)

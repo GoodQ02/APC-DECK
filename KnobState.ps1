@@ -12,15 +12,7 @@ function Get-KnobObservation($Mapping, [object[]]$Snapshot) {
             'VolumeDevice' { [string]$Mapping.Target }
             default { '' }
         }
-        $matches = @(foreach ($item in $Snapshot) {
-            $match = if ($target -eq '@DefaultRender') { $item.IsDefault -and $item.Flow -eq 'Render' }
-                elseif ($target -eq '@DefaultCapture') { $item.IsDefault -and $item.Flow -eq 'Capture' }
-                else { $target -and ($item.ID -ieq $target -or $item.FriendlyName.IndexOf($target, [StringComparison]::OrdinalIgnoreCase) -ge 0) }
-            if ($match) { $item }
-        })
-        # Match the audio resolver: prefer the first active endpoint.
-        $ep = $matches | Where-Object State -eq 'Active' | Select-Object -First 1
-        if (-not $ep) { $ep = $matches | Select-Object -First 1 }
+        $ep = Find-ApcSnapshotEndpoint $target $Snapshot
         if ($ep) {
             $status = switch ($ep.State) {
                 'Unplugged' { 'Disconnected' }

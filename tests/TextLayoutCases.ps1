@@ -23,7 +23,7 @@ foreach ($scale in @(1.0,1.25,1.5,2.0,2.25)) {
             Select-ApcControl $cid
             $form.PerformLayout(); $form.Refresh()
             Assert-Ui (-not $inspFlow.HorizontalScroll.Visible) "Horizontal inspector scroll at $scale / $size."
-            Assert-Ui ($inspFlow.Height -ge 100) "Larger text left no useful scrollable editor at $scale / $size."
+            Assert-Ui ($inspFlow.Height -ge 100) "Larger text left no useful scrollable editor at $scale / $size. Client=$($form.ClientSize), inspector=$($inspectorLayout.ClientSize), rows=$($inspectorLayout.GetRowHeights() -join ','), editor=$($inspFlow.Height), DPI=$($form.DeviceDpi)."
             foreach ($button in @($btnSave,$btnRevert,$btnTest,$btnMore)) {
                 $rect = [Drawing.Rectangle]::new($form.PointToClient($button.PointToScreen([Drawing.Point]::Empty)), $button.Size)
                 Assert-Ui ($form.ClientRectangle.Contains($rect)) "Persistent $($button.Text) offscreen at $scale / $size."
@@ -33,6 +33,8 @@ foreach ($scale in @(1.0,1.25,1.5,2.0,2.25)) {
             foreach ($toggle in @($chkMidiLearn,$chkEditOnly,$chkPickupMode)) {
                 Assert-Ui ($toggle.Height -ge (Get-InspectorTextHeight $toggle ($toggle.Width - 24))) 'Mode toggle text clipped.'
             }
+            Show-WorkspacePane $true
+            $form.Activate()
             $inspFlow.ScrollControlIntoView($cmbAction)
             $null = $cmbAction.Focus()
             [Windows.Forms.Application]::DoEvents()
